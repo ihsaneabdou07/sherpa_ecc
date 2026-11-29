@@ -1,0 +1,33 @@
+{
+  "users": {
+    "ihsane.abdou@centrale-casablanca.ma": {
+      "email": "ihsane.abdou@centrale-casablanca.ma",
+      "password_hash": "88bf1489f4f3237b13bd998e21340eee29031e3631ef264211c13789808a072c",
+      "full_name": "Ihsane Abdou",
+      "organization": "École Centrale Casablanca",
+      "job_title": "Élève-Ingénieur / Chercheur ECC",
+      "department": "Énergie & Hydrogène Vert",
+      "focus_region": "Dakhla-Oued Eddahab",
+      "bio": "",
+      "simulations_count": 0,
+      "last_login": "2026-11-29T22:33:43Z"
+    }
+  },
+  "messages": [
+    {
+      "id": "msg-welcome-1",
+      "author_email": "direction@sherpa-eng.com",
+      "author_name": "Équipe SHERPA",
+      "organization": "SHERPA Engineering",
+      "project_tag": "Dakhla — e-Methanol",
+      "content": "Bienvenue sur l'espace collaboratif H2-Maroc. Partagez ici vos scénarios régionaux et hypothèses LCOH/LCOM.",
+      "shared_scenario": {
+        "region": "Dakhla-Oued Eddahab",
+        "city": "Dakhla",
+        "target_product": "e-Methanol",
+        "annual_production_tonnes": 100000
+      },
+      "created_at": "2026-11-29T09:00:00Z"
+    }
+  ]
+}

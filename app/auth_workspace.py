@@ -1,0 +1,308 @@
+import hashlib
+import json
+import os
+import secrets
+import smtplib
+import time
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any, Dict, Optional
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, Field
+
+router = APIRouter(prefix="/workspace", tags=["Workspace & Auth"])
+
+ALLOWED_DOMAINS = ("@sherpa-eng.com", "@centrale-casablanca.ma")
+STORAGE_PATH = Path("data/workspace_store.json")
+
+# Défis 2FA temporaires en mémoire : challenge_id -> {email, code, expires_at, password_hash}
+PENDING_CHALLENGES: Dict[str, Dict[str, Any]] = {}
+# Sessions actives : token -> email
+ACTIVE_TOKENS: Dict[str, str] = {}
+
+
+def _hash_password(password: str) -> str:
+    salt = "sherpa_ecc_h2_studio_2026"
+    return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+
+
+def _is_allowed_email(email: str) -> bool:
+    clean = email.strip().lower()
+    parts = clean.split("@")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return False
+    return any(clean.endswith(d) for d in ALLOWED_DOMAINS)
+
+
+def _infer_org_and_name(email: str) -> tuple[str, str]:
+    clean = email.strip().lower()
+    local, domain = clean.split("@", 1)
+    display_name = " ".join(
+        part.capitalize() for part in local.replace("-", ".").replace("_", ".").split(".") if part
+    )
+    org = "SHERPA Engineering" if domain == "sherpa-eng.com" else "École Centrale Casablanca"
+    return display_name or "Ingénieur Power-to-X", org
+
+
+def _send_otp_email(recipient_email: str, otp_code: str, expires_in_seconds: int = 300) -> None:
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    smtp_port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER", "").strip()
+    smtp_password = os.getenv("SMTP_PASSWORD", "")
+    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
+    use_tls = os.getenv("SMTP_USE_TLS", "true").strip().lower() in ("1", "true", "yes")
+
+    if not smtp_host or not smtp_from:
+        raise HTTPException(
+            status_code=503,
+            detail="Service d'envoi d'e-mails (SMTP_HOST / SMTP_FROM) non configuré sur le serveur.",
+        )
+
+    msg = EmailMessage()
+    msg["Subject"] = "H2-Maroc Decision Studio — Code de vérification (2FA)"
+    msg["From"] = smtp_from
+    msg["To"] = recipient_email
+    minutes = max(1, expires_in_seconds // 60)
+    msg.set_content(
+        f"Bonjour,\n\n"
+        f"Voici votre code de vérification à usage unique pour H2-Maroc Decision Studio :\n\n"
+        f"    {otp_code}\n\n"
+        f"Ce code expire dans {minutes} minutes. Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n\n"
+        f"— H2-Maroc Decision Studio (SHERPA × ECC)"
+    )
+
+    try:
+        if smtp_port == 465:
+            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=15) as server:
+                if smtp_user and smtp_password:
+                    server.login(smtp_user, smtp_password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(smtp_host, smtp_port, timeout=15) as server:
+                if use_tls:
+                    server.starttls()
+                if smtp_user and smtp_password:
+                    server.login(smtp_user, smtp_password)
+                server.send_message(msg)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Échec de l'envoi de l'e-mail de vérification : {exc}",
+        )
+
+
+def _load_store() -> Dict[str, Any]:
+    if not STORAGE_PATH.exists():
+        STORAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        initial = {
+            "users": {},
+            "messages": [
+                {
+                    "id": "msg-welcome-1",
+                    "author_email": "direction@sherpa-eng.com",
+                    "author_name": "Équipe SHERPA",
+                    "organization": "SHERPA Engineering",
+                    "project_tag": "Dakhla — e-Methanol",
+                    "content": "Bienvenue sur l'espace collaboratif H2-Maroc. Partagez ici vos scénarios régionaux et hypothèses LCOH/LCOM.",
+                    "shared_scenario": {
+                        "region": "Dakhla-Oued Eddahab",
+                        "city": "Dakhla",
+                        "target_product": "e-Methanol",
+                        "annual_production_tonnes": 100000,
+                    },
+                    "created_at": "2026-11-29T09:00:00Z",
+                }
+            ],
+        }
+        STORAGE_PATH.write_text(json.dumps(initial, indent=2, ensure_ascii=False), encoding="utf-8")
+        return initial
+    return json.loads(STORAGE_PATH.read_text(encoding="utf-8"))
+
+
+def _save_store(store: Dict[str, Any]) -> None:
+    STORAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    STORAGE_PATH.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _require_user(authorization: Optional[str]) -> Dict[str, Any]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Session non authentifiée.")
+    token = authorization.removeprefix("Bearer ").strip()
+    email = ACTIVE_TOKENS.get(token)
+    if not email:
+        raise HTTPException(status_code=401, detail="Jeton expiré ou invalide. Veuillez vous reconnecter.")
+    store = _load_store()
+    user = store["users"].get(email)
+    if not user:
+        raise HTTPException(status_code=404, detail="Profil utilisateur introuvable.")
+    return user
+
+
+# --- Modèles Pydantic ---
+class LoginStep1Request(BaseModel):
+    email: str
+    password: str = Field(min_length=6)
+
+
+class LoginStep2Request(BaseModel):
+    challenge_id: str
+    otp_code: str = Field(min_length=6, max_length=6)
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=80)
+    job_title: str = Field(min_length=2, max_length=80)
+    department: str = Field(min_length=2, max_length=80)
+    focus_region: str = Field(default="Dakhla-Oued Eddahab")
+    bio: str = Field(default="", max_length=300)
+
+
+class TeamMessageCreateRequest(BaseModel):
+    project_tag: str = Field(default="Général", max_length=60)
+    content: str = Field(min_length=1, max_length=1200)
+    shared_scenario: Optional[Dict[str, Any]] = None
+
+
+# --- Endpoints ---
+@router.post("/auth/login-step1")
+def auth_login_step1(req: LoginStep1Request):
+    clean_email = req.email.strip().lower()
+    if not _is_allowed_email(clean_email):
+        raise HTTPException(
+            status_code=403,
+            detail="Accès refusé : seules les adresses @sherpa-eng.com et @centrale-casablanca.ma sont autorisées.",
+        )
+
+    store = _load_store()
+    existing_user = store["users"].get(clean_email)
+    pw_hash = _hash_password(req.password)
+
+    # Si le compte existe déjà, vérifier le mot de passe
+    if existing_user and existing_user.get("password_hash") != pw_hash:
+        raise HTTPException(status_code=401, detail="Mot de passe incorrect pour ce profil professionnel.")
+
+    # Générer le défi OTP 6 chiffres (valable 5 min) et l'envoyer par e-mail
+    challenge_id = secrets.token_urlsafe(24)
+    otp_code = f"{secrets.randbelow(1000000):06d}"
+    expires_in = 300
+
+    _send_otp_email(clean_email, otp_code, expires_in_seconds=expires_in)
+
+    PENDING_CHALLENGES[challenge_id] = {
+        "email": clean_email,
+        "password_hash": pw_hash,
+        "code": otp_code,
+        "expires_at": time.time() + expires_in,
+    }
+
+    return {
+        "challenge_id": challenge_id,
+        "email": clean_email,
+        "expires_in_seconds": expires_in,
+    }
+
+
+@router.post("/auth/verify-otp")
+def auth_verify_otp(req: LoginStep2Request):
+    challenge = PENDING_CHALLENGES.get(req.challenge_id)
+    if not challenge:
+        raise HTTPException(status_code=400, detail="Session de vérification introuvable ou expirée.")
+    if time.time() > challenge["expires_at"]:
+        PENDING_CHALLENGES.pop(req.challenge_id, None)
+        raise HTTPException(status_code=400, detail="Code de vérification expiré. Veuillez recommencer.")
+    if req.otp_code.strip() != challenge["code"]:
+        raise HTTPException(status_code=401, detail="Code de vérification invalide.")
+
+    PENDING_CHALLENGES.pop(req.challenge_id, None)
+    email = challenge["email"]
+    store = _load_store()
+
+    if email not in store["users"]:
+        default_name, org = _infer_org_and_name(email)
+        store["users"][email] = {
+            "email": email,
+            "password_hash": challenge["password_hash"],
+            "full_name": default_name,
+            "organization": org,
+            "job_title": "Ingénieur Études Power-to-X" if "sherpa" in email else "Élève-Ingénieur / Chercheur ECC",
+            "department": "Énergie & Hydrogène Vert",
+            "focus_region": "Dakhla-Oued Eddahab",
+            "bio": "",
+            "simulations_count": 0,
+            "last_login": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+    else:
+        store["users"][email]["last_login"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+    _save_store(store)
+
+    token = secrets.token_urlsafe(32)
+    ACTIVE_TOKENS[token] = email
+
+    user_public = {k: v for k, v in store["users"][email].items() if k != "password_hash"}
+    return {"token": token, "profile": user_public}
+
+
+@router.get("/profile")
+def get_profile(authorization: Optional[str] = Header(default=None)):
+    user = _require_user(authorization)
+    store = _load_store()
+    colleagues = [
+        {
+            "email": u["email"],
+            "full_name": u["full_name"],
+            "organization": u["organization"],
+            "job_title": u["job_title"],
+            "department": u["department"],
+            "focus_region": u["focus_region"],
+            "last_login": u.get("last_login"),
+        }
+        for u in store["users"].values()
+    ]
+    return {
+        "profile": {k: v for k, v in user.items() if k != "password_hash"},
+        "colleagues": colleagues,
+    }
+
+
+@router.put("/profile")
+def update_profile(req: ProfileUpdateRequest, authorization: Optional[str] = Header(default=None)):
+    user = _require_user(authorization)
+    store = _load_store()
+    u = store["users"][user["email"]]
+    u["full_name"] = req.full_name.strip()
+    u["job_title"] = req.job_title.strip()
+    u["department"] = req.department.strip()
+    u["focus_region"] = req.focus_region.strip()
+    u["bio"] = req.bio.strip()
+    _save_store(store)
+    return {"profile": {k: v for k, v in u.items() if k != "password_hash"}}
+
+
+@router.get("/messages")
+def list_team_messages(authorization: Optional[str] = Header(default=None)):
+    _require_user(authorization)
+    store = _load_store()
+    return {"messages": store.get("messages", [])[-60:]}
+
+
+@router.post("/messages")
+def post_team_message(req: TeamMessageCreateRequest, authorization: Optional[str] = Header(default=None)):
+    user = _require_user(authorization)
+    store = _load_store()
+    msg = {
+        "id": f"msg-{secrets.token_hex(6)}",
+        "author_email": user["email"],
+        "author_name": user["full_name"],
+        "organization": user["organization"],
+        "project_tag": req.project_tag.strip() or "Général",
+        "content": req.content.strip(),
+        "shared_scenario": req.shared_scenario,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+    store.setdefault("messages", []).append(msg)
+    store["users"][user["email"]]["simulations_count"] = (
+        store["users"][user["email"]].get("simulations_count", 0) + 1
+    )
+    _save_store(store)
+    return {"message": msg}

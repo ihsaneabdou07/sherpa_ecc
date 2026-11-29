@@ -4,6 +4,12 @@ import moroccoGeoJson from "./data/morocco-12-regions.geo.json";
 import { MoroccoMap, type RegionProperties } from "./components/MoroccoMap";
 import { ChartsPanel, type SensitivityPoint } from "./components/ChartsPanel";
 import { translations, type Lang } from "./i18n/translations";
+import {
+  ArchitectureDetailModal,
+  type DetailedArchitecture,
+} from "./components/ArchitectureDetailModal";
+import { LoginPage, type AuthSession, type WorkProfile } from "./components/LoginPage";
+import { WorkspaceHubModal } from "./components/WorkspaceHubModal";
 
 const API_BASE = "http://127.0.0.1:8000";
 
@@ -32,6 +38,11 @@ interface RadarScores {
   efficiency_score: number;
 }
 
+interface ConstraintsStatus {
+  within_limits: boolean;
+  violations: string[];
+}
+
 interface ArchitectureItem {
   id: string;
   rank: number;
@@ -43,6 +54,7 @@ interface ArchitectureItem {
   water: number;
   trl: string;
   radar: RadarScores;
+  constraints_status?: ConstraintsStatus;
   assumptions?: Record<string, string | number>;
 }
 
@@ -55,6 +67,7 @@ interface StudioRecommendResponse {
   architectures: ArchitectureItem[];
   pareto_others?: ParetoPoint[];
   sensitivity_curve?: SensitivityPoint[];
+  applied_overrides?: Record<string, number>;
 }
 
 interface ChatMessage {
@@ -63,23 +76,109 @@ interface ChatMessage {
   sources?: string[];
 }
 
+interface StudioOverridesPayload {
+  carbon_price_eur_per_tonne?: number;
+  water_cost_eur_per_m3?: number;
+  grid_emission_factor_kg_co2_per_kwh?: number;
+  target_cost_per_unit?: number;
+  max_co2_kg_per_unit?: number;
+  max_water_l_per_unit?: number;
+}
+
+function parseOptionalNumber(raw: string): number | undefined {
+  const trimmed = raw.trim().replace(",", ".");
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function loadSavedSession(): AuthSession | null {
+  try {
+    const raw =
+      localStorage.getItem("sherpa_h2_session") ?? sessionStorage.getItem("sherpa_h2_session");
+    return raw ? (JSON.parse(raw) as AuthSession) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const [lang, setLang] = useState<Lang>("fr");
   const t = translations[lang];
+
+  const [session, setSession] = useState<AuthSession | null>(() => loadSavedSession());
+  const [workspaceModalTab, setWorkspaceModalTab] = useState<"team" | "profile" | null>(null);
 
   const [regionName, setRegionName] = useState("Dakhla-Oued Eddahab");
   const [apiRegion, setApiRegion] = useState("Dakhla-Oued Eddahab");
   const [selectedCity, setSelectedCity] = useState<string>("");
   const [targetProduct, setTargetProduct] = useState("e-Methanol");
   const [production, setProduction] = useState(100000);
+
+  // Nouveaux paramètres économiques, carbone, eau & seuils
+  const [showAdvanced, setShowAdvanced] = useState(true);
+  const [carbonPrice, setCarbonPrice] = useState<string>("");
+  const [waterCost, setWaterCost] = useState<string>("");
+  const [gridEmissionFactor, setGridEmissionFactor] = useState<string>("");
+  const [maxCost, setMaxCost] = useState<string>("");
+  const [maxCo2, setMaxCo2] = useState<string>("");
+  const [maxWater, setMaxWater] = useState<string>("");
+
   const [studioData, setStudioData] = useState<StudioRecommendResponse | null>(null);
   const [selectedArchId, setSelectedArchId] = useState<string | null>(null);
+  const [detailArchId, setDetailArchId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+
+  function buildOverridesPayload(
+    overridesState = {
+      carbonPrice,
+      waterCost,
+      gridEmissionFactor,
+      maxCost,
+      maxCo2,
+      maxWater,
+    }
+  ): StudioOverridesPayload | undefined {
+    const payload: StudioOverridesPayload = {};
+    const cPrice = parseOptionalNumber(overridesState.carbonPrice);
+    const wCost = parseOptionalNumber(overridesState.waterCost);
+    const gEf = parseOptionalNumber(overridesState.gridEmissionFactor);
+    const tCost = parseOptionalNumber(overridesState.maxCost);
+    const mCo2 = parseOptionalNumber(overridesState.maxCo2);
+    const mWater = parseOptionalNumber(overridesState.maxWater);
+
+    if (cPrice !== undefined && cPrice >= 0) payload.carbon_price_eur_per_tonne = cPrice;
+    if (wCost !== undefined && wCost >= 0) payload.water_cost_eur_per_m3 = wCost;
+    if (gEf !== undefined && gEf >= 0) payload.grid_emission_factor_kg_co2_per_kwh = gEf;
+    if (tCost !== undefined && tCost > 0) payload.target_cost_per_unit = tCost;
+    if (mCo2 !== undefined && mCo2 >= 0) payload.max_co2_kg_per_unit = mCo2;
+    if (mWater !== undefined && mWater >= 0) payload.max_water_l_per_unit = mWater;
+
+    return Object.keys(payload).length > 0 ? payload : undefined;
+  }
+
+  function resetAdvancedInputs() {
+    setCarbonPrice("");
+    setWaterCost("");
+    setGridEmissionFactor("");
+    setMaxCost("");
+    setMaxCo2("");
+    setMaxWater("");
+    fetchRecommendations(
+      currentDisplayLocation,
+      apiRegion,
+      targetProduct,
+      production,
+      lang,
+      selectedCity,
+      undefined
+    );
+  }
 
   async function askAssistant(
     question: string,
@@ -89,7 +188,8 @@ export function App() {
     resetHistory = false,
     currentLang = lang,
     qty = production,
-    city = selectedCity
+    city = selectedCity,
+    overrides = buildOverridesPayload()
   ) {
     const activeT = translations[currentLang];
     setChatLoading(true);
@@ -114,6 +214,7 @@ export function App() {
           target_product: prod,
           architectures,
           annual_production_tonnes: qty,
+          overrides,
           lang: currentLang,
           history: historyPayload,
         }),
@@ -146,7 +247,8 @@ export function App() {
     prod = targetProduct,
     qty = production,
     currentLang = lang,
-    city = selectedCity
+    city = selectedCity,
+    overrides = buildOverridesPayload()
   ) {
     const activeT = translations[currentLang];
     setLoading(true);
@@ -160,6 +262,7 @@ export function App() {
           city: city || undefined,
           target_product: prod,
           annual_production_tonnes: qty,
+          overrides,
         }),
       });
       if (!res.ok) {
@@ -172,7 +275,17 @@ export function App() {
       setSelectedArchId(firstArch ? firstArch.id : null);
 
       const defaultQ = activeT.defaultQuestion(displayLocation);
-      await askAssistant(defaultQ, data.architectures ?? [], pole, prod, true, currentLang, qty, city);
+      await askAssistant(
+        defaultQ,
+        data.architectures ?? [],
+        pole,
+        prod,
+        true,
+        currentLang,
+        qty,
+        city,
+        overrides
+      );
     } catch (err) {
       console.error("Erreur API:", err);
       setApiError(activeT.apiRecommendError);
@@ -182,8 +295,10 @@ export function App() {
   }
 
   useEffect(() => {
-    fetchRecommendations();
-  }, []);
+    if (session) {
+      fetchRecommendations();
+    }
+  }, [session]);
 
   async function handleSendChat(customQuestion?: string) {
     const q = (customQuestion ?? chatInput).trim();
@@ -191,7 +306,16 @@ export function App() {
     if (!customQuestion) {
       setChatInput("");
     }
-    await askAssistant(q, studioData.architectures, apiRegion, targetProduct, false, lang, production, selectedCity);
+    await askAssistant(
+      q,
+      studioData.architectures,
+      apiRegion,
+      targetProduct,
+      false,
+      lang,
+      production,
+      selectedCity
+    );
   }
 
   function triggerDownload(blob: Blob, filename: string) {
@@ -216,6 +340,7 @@ export function App() {
 
   function handleExportJson() {
     if (!studioData) return;
+    const overrides = buildOverridesPayload();
     const payload = {
       exported_at: new Date().toISOString(),
       project: {
@@ -223,6 +348,7 @@ export function App() {
         city: selectedCity || null,
         target_product: targetProduct,
         annual_production_tonnes: production,
+        overrides: overrides ?? null,
       },
       architectures: studioData.architectures,
       sensitivity_curve: studioData.sensitivity_curve ?? [],
@@ -235,6 +361,7 @@ export function App() {
   async function handleExportExcel() {
     if (!studioData) return;
     try {
+      const overrides = buildOverridesPayload();
       const res = await fetch(`${API_BASE}/studio/export-excel`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -243,6 +370,7 @@ export function App() {
           city: selectedCity || undefined,
           target_product: targetProduct,
           annual_production_tonnes: production,
+          overrides,
           lang,
         }),
       });
@@ -257,19 +385,56 @@ export function App() {
     }
   }
 
+  function handleLogout() {
+    localStorage.removeItem("sherpa_h2_session");
+    sessionStorage.removeItem("sherpa_h2_session");
+    setWorkspaceModalTab(null);
+    setSession(null);
+  }
+
+  if (!session) {
+    return (
+      <LoginPage
+        apiBase={API_BASE}
+        lang={lang}
+        onToggleLang={setLang}
+        onLoginSuccess={(nextSession) => setSession(nextSession)}
+      />
+    );
+  }
+
   const selectedArch =
     studioData?.architectures.find((a) => a.id === selectedArchId) ??
     studioData?.architectures[0] ??
     null;
 
   const currentDisplayLocation = selectedCity ? `${selectedCity} (${regionName})` : regionName;
+  const activeOverridesCount = Object.keys(buildOverridesPayload() ?? {}).length;
+
+  const fieldLabelStyle = {
+    fontSize: 11,
+    fontWeight: 600,
+    color: "#475569",
+    marginBottom: 4,
+    display: "block",
+  } as const;
+
+  const compactInputStyle = {
+    width: "100%",
+    boxSizing: "border-box" as const,
+    padding: "6px 8px",
+    borderRadius: 7,
+    border: "1px solid #cbd5e1",
+    fontSize: 12,
+    background: "#fff",
+  };
 
   return (
     <div style={{ minHeight: "100vh", background: "#f1f5f9", fontFamily: "Inter, system-ui, sans-serif", color: "#0f172a" }}>
       <style>{`
         .studio-grid {
           display: grid;
-          grid-template-columns: 290px minmax(0, 1fr) 340px;
+          grid-template-columns: 300px minmax(0, 1fr) 340px;
           gap: 16px;
           padding: 16px;
           align-items: start;
@@ -282,9 +447,14 @@ export function App() {
           grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
           gap: 12px;
         }
+        .adv-two-col {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+        }
         @media (max-width: 1220px) {
           .studio-grid {
-            grid-template-columns: 280px minmax(0, 1fr);
+            grid-template-columns: 290px minmax(0, 1fr);
           }
           .studio-assistant {
             grid-column: 1 / -1;
@@ -323,8 +493,7 @@ export function App() {
           </strong>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12 }}>
-          {/* Sélecteur interactif FR | EN */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 12, flexWrap: "wrap" }}>
           <div
             role="group"
             aria-label="Language switcher"
@@ -351,7 +520,6 @@ export function App() {
                 color: lang === "fr" ? "#047857" : "#64748b",
                 boxShadow: lang === "fr" ? "0 1px 2px rgba(15,23,42,0.08)" : "none",
                 cursor: "pointer",
-                transition: "all 0.15s ease",
               }}
             >
               FR
@@ -370,22 +538,70 @@ export function App() {
                 color: lang === "en" ? "#047857" : "#64748b",
                 boxShadow: lang === "en" ? "0 1px 2px rgba(15,23,42,0.08)" : "none",
                 cursor: "pointer",
-                transition: "all 0.15s ease",
               }}
             >
               EN
             </button>
           </div>
 
-          <span style={{ background: "#0f172a", color: "#fff", padding: "5px 10px", borderRadius: 999 }}>
-            SHERPA ECC
-          </span>
+          <button
+            type="button"
+            onClick={() => setWorkspaceModalTab("team")}
+            style={{
+              background: "#ecfdf5",
+              color: "#047857",
+              border: "1px solid #a7f3d0",
+              padding: "4px 10px",
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            💬 {lang === "en" ? "Team Space" : "Espace Équipe"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setWorkspaceModalTab("profile")}
+            title={session.profile.email}
+            style={{
+              background: "#0f172a",
+              color: "#fff",
+              border: "none",
+              padding: "5px 11px",
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            👤 {session.profile.full_name}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            title={session.profile.email}
+            style={{
+              background: "#f8fafc",
+              color: "#334155",
+              border: "1px solid #cbd5e1",
+              padding: "4px 10px",
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 600,
+              cursor: "pointer",
+            }}
+          >
+            {lang === "en" ? "Sign out" : "Déconnexion"}
+          </button>
         </div>
       </header>
 
       {/* Grille responsive */}
       <div className="studio-grid">
-        {/* Colonne 1 : Projet */}
+        {/* Colonne 1 : Projet & Paramètres */}
         <aside className="studio-col" style={{ background: "#fff", borderRadius: 14, border: "1px solid #e2e8f0", padding: 16 }}>
           <h3 style={{ margin: "0 0 14px", fontSize: 15 }}>🎯 {t.yourProject}</h3>
 
@@ -434,7 +650,7 @@ export function App() {
             ))}
           </select>
 
-          <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "16px 0 6px" }}>🧪 {t.targetProduct}</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "14px 0 6px" }}>🧪 {t.targetProduct}</div>
           <select
             value={targetProduct}
             onChange={(e) => {
@@ -450,7 +666,7 @@ export function App() {
             <option value="e-Methane">{t.products["e-Methane"]}</option>
           </select>
 
-          <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "16px 0 6px" }}>📊 {t.annualProduction}</div>
+          <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "14px 0 6px" }}>📊 {t.annualProduction}</div>
           <div style={{ display: "flex", border: "1px solid #cbd5e1", borderRadius: 8, overflow: "hidden" }}>
             <input
               type="number"
@@ -464,12 +680,189 @@ export function App() {
             </span>
           </div>
 
+          {/* Nouveaux inputs : Coût, CO2, Eau & Seuils */}
+          <div
+            style={{
+              marginTop: 14,
+              padding: 10,
+              borderRadius: 10,
+              background: "#f8fafc",
+              border: "1px solid #e2e8f0",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: showAdvanced ? 10 : 0 }}>
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                style={{
+                  background: "none",
+                  border: "none",
+                  padding: 0,
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: "#0f172a",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <span>{showAdvanced ? "▾" : "▸"}</span>
+                <span>
+                  {lang === "en" ? "Cost, CO2 & Water inputs" : "Paramètres Coût, CO2 & Eau"}
+                </span>
+                {activeOverridesCount > 0 && (
+                  <span
+                    style={{
+                      background: "#059669",
+                      color: "#fff",
+                      fontSize: 10,
+                      borderRadius: 999,
+                      padding: "1px 6px",
+                    }}
+                  >
+                    {activeOverridesCount}
+                  </span>
+                )}
+              </button>
+
+              {activeOverridesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={resetAdvancedInputs}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    fontSize: 10.5,
+                    color: "#047857",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    textDecoration: "underline",
+                  }}
+                >
+                  {lang === "en" ? "Reset" : "Réinitialiser"}
+                </button>
+              )}
+            </div>
+
+            {showAdvanced && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="adv-two-col">
+                  <div>
+                    <label style={fieldLabelStyle}>
+                      {lang === "en" ? "CO2 price (€/t)" : "Prix CO2 (€/t)"}
+                    </label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      max="500"
+                      placeholder="0"
+                      value={carbonPrice}
+                      onChange={(e) => setCarbonPrice(e.target.value)}
+                      style={compactInputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label style={fieldLabelStyle}>
+                      {lang === "en" ? "Water (€/m³)" : "Eau (€/m³)"}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      max="50"
+                      placeholder="1.5"
+                      value={waterCost}
+                      onChange={(e) => setWaterCost(e.target.value)}
+                      style={compactInputStyle}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={fieldLabelStyle}>
+                    {lang === "en" ? "Grid factor (kg CO2/kWh)" : "Facteur mix (kg CO2/kWh)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="1.5"
+                    placeholder="0.05"
+                    value={gridEmissionFactor}
+                    onChange={(e) => setGridEmissionFactor(e.target.value)}
+                    style={compactInputStyle}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    borderTop: "1px dashed #cbd5e1",
+                    paddingTop: 8,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: "#334155",
+                  }}
+                >
+                  {lang === "en" ? "Target thresholds (optional)" : "Seuils cibles (optionnel)"}
+                </div>
+
+                <div className="adv-two-col">
+                  <div>
+                    <label style={fieldLabelStyle}>
+                      {lang === "en" ? "Max cost" : "Coût max"}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.01"
+                      placeholder="—"
+                      value={maxCost}
+                      onChange={(e) => setMaxCost(e.target.value)}
+                      style={compactInputStyle}
+                    />
+                  </div>
+                  <div>
+                    <label style={fieldLabelStyle}>
+                      {lang === "en" ? "Max CO2 (kg/u)" : "CO2 max (kg/u)"}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0"
+                      placeholder="—"
+                      value={maxCo2}
+                      onChange={(e) => setMaxCo2(e.target.value)}
+                      style={compactInputStyle}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label style={fieldLabelStyle}>
+                    {lang === "en" ? "Max water (L/unit)" : "Eau max (L/unité)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    placeholder="—"
+                    value={maxWater}
+                    onChange={(e) => setMaxWater(e.target.value)}
+                    style={compactInputStyle}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => fetchRecommendations(currentDisplayLocation, apiRegion, targetProduct, production, lang, selectedCity)}
             disabled={loading}
             style={{
-              marginTop: 18,
+              marginTop: 16,
               width: "100%",
               background: loading ? "#6ee7b7" : "#059669",
               color: "#fff",
@@ -588,6 +981,7 @@ export function App() {
                 <div className="arch-cards-grid">
                   {studioData.architectures.map((arch) => {
                     const isSelected = selectedArch?.id === arch.id;
+                    const outOfBounds = arch.constraints_status && !arch.constraints_status.within_limits;
                     return (
                       <div
                         key={arch.id}
@@ -653,6 +1047,23 @@ export function App() {
                             )}
                           </div>
 
+                          {outOfBounds && (
+                            <div
+                              style={{
+                                fontSize: 10.5,
+                                color: "#9a3412",
+                                background: "#fff7ed",
+                                border: "1px solid #fed7aa",
+                                borderRadius: 7,
+                                padding: "4px 7px",
+                                marginBottom: 10,
+                              }}
+                            >
+                              ⚠️ {lang === "en" ? "Threshold exceeded" : "Seuil dépassé"} :{" "}
+                              {arch.constraints_status?.violations.join(", ")}
+                            </div>
+                          )}
+
                           <div
                             style={{
                               display: "flex",
@@ -702,20 +1113,45 @@ export function App() {
                           </div>
                         </div>
 
-                        <div
-                          style={{
-                            marginTop: 12,
-                            paddingTop: 8,
-                            borderTop: "1px dashed #e2e8f0",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            fontSize: 11.5,
-                            color: "#334155",
-                          }}
-                        >
-                          <span style={{ color: "#64748b" }}>⚙️ {t.maturity}</span>
-                          <strong>{arch.trl}</strong>
+                        <div>
+                          <div
+                            style={{
+                              marginTop: 12,
+                              paddingTop: 8,
+                              borderTop: "1px dashed #e2e8f0",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              fontSize: 11.5,
+                              color: "#334155",
+                            }}
+                          >
+                            <span style={{ color: "#64748b" }}>⚙️ {t.maturity}</span>
+                            <strong>{arch.trl}</strong>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedArchId(arch.id);
+                              setDetailArchId(arch.id);
+                            }}
+                            style={{
+                              marginTop: 10,
+                              width: "100%",
+                              background: "#f8fafc",
+                              border: `1px solid ${arch.color}`,
+                              color: arch.color,
+                              borderRadius: 8,
+                              padding: "6px 10px",
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {lang === "en" ? "🔍 View details & charts" : "🔍 Détails & graphes"}
+                          </button>
                         </div>
                       </div>
                     );
@@ -857,6 +1293,60 @@ export function App() {
           </div>
         </aside>
       </div>
+
+      {detailArchId && studioData && (
+        <ArchitectureDetailModal
+          architecture={
+            (studioData.architectures.find((a) => a.id === detailArchId) ??
+              studioData.architectures[0]) as DetailedArchitecture
+          }
+          allArchitectures={studioData.architectures as DetailedArchitecture[]}
+          locationName={currentDisplayLocation}
+          targetProduct={targetProduct}
+          production={production}
+          lang={lang}
+          onClose={() => setDetailArchId(null)}
+          onSelectOther={(id) => {
+            setDetailArchId(id);
+            setSelectedArchId(id);
+          }}
+        />
+      )}
+
+      {workspaceModalTab && (
+        <WorkspaceHubModal
+          apiBase={API_BASE}
+          token={session.token}
+          profile={session.profile}
+          initialTab={workspaceModalTab}
+          currentScenario={{
+            region: regionName,
+            city: selectedCity || undefined,
+            target_product: targetProduct,
+            annual_production_tonnes: production,
+          }}
+          lang={lang}
+          onClose={() => setWorkspaceModalTab(null)}
+          onProfileUpdated={(updatedProfile: WorkProfile) => {
+            const nextSession = { ...session, profile: updatedProfile };
+            setSession(nextSession);
+            if (localStorage.getItem("sherpa_h2_session")) {
+              localStorage.setItem("sherpa_h2_session", JSON.stringify(nextSession));
+            } else {
+              sessionStorage.setItem("sherpa_h2_session", JSON.stringify(nextSession));
+            }
+          }}
+          onLoadScenario={(sc) => {
+            setRegionName(sc.region);
+            setApiRegion(sc.region);
+            setSelectedCity(sc.city ?? "");
+            setTargetProduct(sc.target_product);
+            setProduction(sc.annual_production_tonnes);
+            const label = sc.city ? `${sc.city} (${sc.region})` : sc.region;
+            fetchRecommendations(label, sc.region, sc.target_product, sc.annual_production_tonnes, lang, sc.city ?? "");
+          }}
+        />
+      )}
     </div>
   );
 }
