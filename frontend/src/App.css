@@ -182,8 +182,11 @@
     border-right-color: var(--border);
   }
 }
+
 /* Barres de défilement fines pour éviter le chevauchement avec le texte */
-* {
+*,
+*::before,
+*::after {
   scrollbar-width: thin;
   scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
 }

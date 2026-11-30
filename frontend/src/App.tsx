@@ -766,13 +766,24 @@ export function App() {
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f1f5f9", fontFamily: "Inter, system-ui, sans-serif", color: "#0f172a" }}>
+    <div
+      style={{
+        minHeight: "100vh",
+        width: "100%",
+        boxSizing: "border-box",
+        background: "#f1f5f9",
+        fontFamily: "Inter, system-ui, sans-serif",
+        color: "#0f172a",
+      }}
+    >
       <style>{`
         .studio-grid {
           display: grid;
-          grid-template-columns: 300px minmax(0, 1fr) 340px;
-          gap: 16px;
-          padding: 16px;
+          grid-template-columns: minmax(265px, 285px) minmax(0, 1.35fr) minmax(330px, 390px);
+          gap: 14px;
+          width: 100%;
+          box-sizing: border-box;
+          padding: 12px 16px;
           align-items: start;
         }
         .studio-grid.studio-grid--full {
@@ -780,21 +791,22 @@ export function App() {
         }
         .studio-col {
           min-width: 0;
+          width: 100%;
         }
         .arch-cards-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+          grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
           gap: 12px;
         }
         .four-axes-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+          grid-template-columns: repeat(4, minmax(0, 1fr));
           gap: 10px;
           margin-bottom: 14px;
         }
         .scenarios-cards-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+          grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
           gap: 12px;
           margin-bottom: 16px;
         }
@@ -803,9 +815,12 @@ export function App() {
           grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 8px;
         }
-        @media (max-width: 1220px) {
+        @media (max-width: 1120px) {
+          .four-axes-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
           .studio-grid:not(.studio-grid--full) {
-            grid-template-columns: 290px minmax(0, 1fr);
+            grid-template-columns: 270px minmax(0, 1fr);
           }
           .studio-assistant {
             grid-column: 1 / -1;
@@ -815,7 +830,10 @@ export function App() {
           .studio-grid,
           .studio-grid.studio-grid--full {
             grid-template-columns: minmax(0, 1fr);
-            padding: 12px;
+            padding: 10px;
+          }
+          .four-axes-grid {
+            grid-template-columns: minmax(0, 1fr);
           }
           .studio-assistant {
             grid-column: auto;
