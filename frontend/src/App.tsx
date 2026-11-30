@@ -777,7 +777,7 @@ export function App() {
       <style>{`
         .studio-grid {
           display: grid;
-          grid-template-columns: 275px minmax(0, 1.3fr) 340px;
+          grid-template-columns: 275px minmax(0, 1.5fr) 360px;
           gap: 14px;
           width: 100%;
           box-sizing: border-box;
