@@ -2,9 +2,9 @@ import hashlib
 import json
 import os
 import secrets
-import smtplib
 import time
-from email.message import EmailMessage
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -52,53 +52,64 @@ def _infer_org_and_name(email: str) -> tuple[str, str]:
 def _send_otp_email(
     recipient_email: str, otp_code: str, expires_in_seconds: int = 300
 ) -> bool:
-    smtp_host = os.getenv("SMTP_HOST", "").strip()
-    smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    smtp_user = os.getenv("SMTP_USER", "").strip()
-    smtp_password = os.getenv("SMTP_PASSWORD", "")
-    smtp_from = os.getenv("SMTP_FROM", smtp_user).strip()
-    use_tls = os.getenv("SMTP_USE_TLS", "true").strip().lower() in ("1", "true", "yes")
+    brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender_email = os.getenv("SMTP_FROM", "ihssaneabdou07@gmail.com").strip()
+    sender_name = os.getenv("SMTP_FROM_NAME", "H2-Maroc Studio").strip()
 
-    if not smtp_host or not smtp_from:
-        print(
-            f"[OTP FALLBACK - SMTP NON CONFIGURÉ] Destinataire={recipient_email} | Code={otp_code}",
-            flush=True,
+    # Sécurité au cas où SMTP_FROM contiendrait encore "Nom <email>"
+    if "<" in sender_email and ">" in sender_email:
+        sender_email = sender_email.split("<", 1)[1].split(">", 1)[0].strip()
+
+    if not brevo_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="BREVO_API_KEY non configurée sur le serveur Render.",
         )
-        return False
 
-    msg = EmailMessage()
-    msg["Subject"] = "H2-Maroc Decision Studio — Code de vérification (2FA)"
-    msg["From"] = smtp_from
-    msg["To"] = recipient_email
     minutes = max(1, expires_in_seconds // 60)
-    msg.set_content(
-        f"Bonjour,\n\n"
-        f"Voici votre code de vérification à usage unique pour H2-Maroc Decision Studio :\n\n"
-        f"    {otp_code}\n\n"
-        f"Ce code expire dans {minutes} minutes. Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n\n"
-        f"— H2-Maroc Decision Studio (SHERPA × ECC)"
+    payload = {
+        "sender": {"name": sender_name, "email": sender_email},
+        "to": [{"email": recipient_email}],
+        "subject": "H2-Maroc Decision Studio — Code de vérification (2FA)",
+        "textContent": (
+            f"Bonjour,\n\n"
+            f"Voici votre code de vérification à usage unique pour H2-Maroc Decision Studio :\n\n"
+            f"    {otp_code}\n\n"
+            f"Ce code expire dans {minutes} minutes. Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n\n"
+            f"— H2-Maroc Decision Studio (SHERPA × ECC)"
+        ),
+    }
+
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": brevo_api_key,
+            "content-type": "application/json",
+        },
+        method="POST",
     )
 
     try:
-        if smtp_port == 465:
-            with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=10) as server:
-                if smtp_user and smtp_password:
-                    server.login(smtp_user, smtp_password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-                if use_tls:
-                    server.starttls()
-                if smtp_user and smtp_password:
-                    server.login(smtp_user, smtp_password)
-                server.send_message(msg)
-        return True
-    except Exception as exc:
-        print(
-            f"[OTP FALLBACK - ERREUR SMTP: {exc}] Destinataire={recipient_email} | Code={otp_code}",
-            flush=True,
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if 200 <= resp.status < 300:
+                return True
+            raise HTTPException(
+                status_code=502,
+                detail=f"Échec de l'envoi de l'e-mail (statut {resp.status}).",
+            )
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Erreur Brevo : {body}",
         )
-        return False
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Échec de l'envoi de l'e-mail de vérification : {exc}",
+        )
 
 
 def _default_store() -> Dict[str, Any]:
@@ -219,12 +230,12 @@ def auth_login_step1(req: LoginStep1Request):
             status_code=401, detail="Mot de passe incorrect pour ce profil professionnel."
         )
 
-    # Générer le défi OTP 6 chiffres (valable 5 min) et tenter l'envoi par e-mail
+    # Générer le défi OTP 6 chiffres (valable 5 min) et l'envoyer par e-mail via Brevo
     challenge_id = secrets.token_urlsafe(24)
     otp_code = f"{secrets.randbelow(1000000):06d}"
     expires_in = 300
 
-    email_sent = _send_otp_email(clean_email, otp_code, expires_in_seconds=expires_in)
+    _send_otp_email(clean_email, otp_code, expires_in_seconds=expires_in)
 
     PENDING_CHALLENGES[challenge_id] = {
         "email": clean_email,
@@ -233,17 +244,11 @@ def auth_login_step1(req: LoginStep1Request):
         "expires_at": time.time() + expires_in,
     }
 
-    payload: Dict[str, Any] = {
+    return {
         "challenge_id": challenge_id,
         "email": clean_email,
         "expires_in_seconds": expires_in,
-        "email_sent": email_sent,
     }
-    if not email_sent:
-        payload["fallback_notice"] = (
-            "Envoi SMTP indisponible sur l'hébergeur ; consultez les logs Render pour récupérer le code OTP."
-        )
-    return payload
 
 
 @router.post("/auth/verify-otp")
