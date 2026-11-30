@@ -46,12 +46,12 @@ export function ChartsPanel({
     return null;
   }
 
-  const unit = architectures[0]?.unit ?? "MAD/L";
+  const unit = architectures[0]?.unit ?? "€/kg";
 
   // --- 1. Configuration Pareto (SVG) ---
   const pWidth = 340;
   const pHeight = 200;
-  const padLeft = 42;
+  const padLeft = 44;
   const padRight = 16;
   const padTop = 16;
   const padBottom = 34;
@@ -100,7 +100,7 @@ export function ChartsPanel({
   // --- 3. Configuration Sensibilité (SVG) ---
   const sWidth = 640;
   const sHeight = 175;
-  const sPadL = 46;
+  const sPadL = 48;
   const sPadR = 24;
   const sPadT = 18;
   const sPadB = 34;
@@ -117,6 +117,11 @@ export function ChartsPanel({
       : sPadL + (idx / (sensitivityCurve.length - 1)) * (sWidth - sPadL - sPadR);
   const toSensY = (val: number) =>
     sHeight - sPadB - ((val - sMinY) / (sMaxY - sMinY || 1)) * (sHeight - sPadT - sPadB);
+
+  const yTicks = [0, 0.5, 1].map((ratio) => {
+    const val = sMinY + ratio * (sMaxY - sMinY);
+    return { val, y: toSensY(val) };
+  });
 
   return (
     <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid #e2e8f0" }}>
@@ -146,16 +151,23 @@ export function ChartsPanel({
             <line x1={padLeft} y1={padTop} x2={padLeft} y2={pHeight - padBottom} stroke="#cbd5e1" strokeWidth={1} />
             <line x1={padLeft} y1={pHeight - padBottom} x2={pWidth - padRight} y2={pHeight - padBottom} stroke="#cbd5e1" strokeWidth={1} />
 
+            <text x={padLeft - 5} y={padTop + 4} textAnchor="end" fontSize="8.5" fill="#94a3b8">
+              {maxCo2.toFixed(1)}
+            </text>
+            <text x={padLeft - 5} y={pHeight - padBottom} textAnchor="end" fontSize="8.5" fill="#94a3b8">
+              {minCo2.toFixed(1)}
+            </text>
+
             <text x={(padLeft + pWidth - padRight) / 2} y={pHeight - 6} textAnchor="middle" fontSize="10" fill="#64748b">
               {t.costAxis} ({unit})
             </text>
             <text
-              x={12}
+              x={11}
               y={(padTop + pHeight - padBottom) / 2}
               textAnchor="middle"
               fontSize="10"
               fill="#64748b"
-              transform={`rotate(-90 12 ${(padTop + pHeight - padBottom) / 2})`}
+              transform={`rotate(-90 11 ${(padTop + pHeight - padBottom) / 2})`}
             >
               {t.co2Axis}
             </text>
@@ -324,10 +336,26 @@ export function ChartsPanel({
           </div>
 
           <svg viewBox={`0 0 ${sWidth} ${sHeight}`} style={{ width: "100%", height: "auto", display: "block" }}>
+            {yTicks.map((tick, i) => (
+              <g key={`ytick-${i}`}>
+                <line
+                  x1={sPadL}
+                  y1={tick.y}
+                  x2={sWidth - sPadR}
+                  y2={tick.y}
+                  stroke="#e2e8f0"
+                  strokeDasharray={i === 0 ? undefined : "2 3"}
+                  strokeWidth={1}
+                />
+                <text x={sPadL - 6} y={tick.y + 3} textAnchor="end" fontSize="8.5" fill="#94a3b8">
+                  {tick.val.toFixed(1)}
+                </text>
+              </g>
+            ))}
+
             <line x1={sPadL} y1={sPadT} x2={sPadL} y2={sHeight - sPadB} stroke="#cbd5e1" strokeWidth={1} />
             <line x1={sPadL} y1={sHeight - sPadB} x2={sWidth - sPadR} y2={sHeight - sPadB} stroke="#cbd5e1" strokeWidth={1} />
 
-            {/* Repères verticaux FLH */}
             {sensitivityCurve.map((pt, idx) => {
               const x = toSensX(idx);
               const isBaseline = pt.label === "+0%";
@@ -353,17 +381,16 @@ export function ChartsPanel({
               {t.flhAxis}
             </text>
             <text
-              x={14}
+              x={13}
               y={(sPadT + sHeight - sPadB) / 2}
               textAnchor="middle"
               fontSize="10"
               fill="#64748b"
-              transform={`rotate(-90 14 ${(sPadT + sHeight - sPadB) / 2})`}
+              transform={`rotate(-90 13 ${(sPadT + sHeight - sPadB) / 2})`}
             >
               {t.costAxis} ({unit})
             </text>
 
-            {/* Courbes par architecture */}
             {architectures.map((arch) => {
               const isHighlighted = hoveredArchId === arch.id || selectedArchId === arch.id;
               const polyPoints = sensitivityCurve
@@ -413,6 +440,7 @@ export function ChartsPanel({
           padding: "8px 12px",
           borderRadius: 8,
           background: "#f1f5f9",
+          border: activeArch ? `1px solid ${activeArch.color}` : "1px solid #e2e8f0",
           fontSize: 12,
           color: "#334155",
           minHeight: 34,

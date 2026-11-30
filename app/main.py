@@ -158,10 +158,11 @@ def studio_chat(req: ChatRequest):
 
     engine_region = loc["engine_key"]
     comparaison = None
-    sources = ["src/engine.py (Optimisation EnR-H2)", "src/ai_assistant.py (SHERPA LLM)"]
+    sources = [f"app/engine/recommender.py ({loc['display_name']})", "src/ai_assistant.py (SHERPA LLM)"]
 
     if engine_region:
         resultats = optimiser_architecture(engine_region, n_mc=0)
+        sources.insert(0, "src/engine.py (Optimisation EnR-H2)")
         try:
             comp = comparer_scenarios(engine_region)
             if comp and "erreur" not in comp:
@@ -174,22 +175,46 @@ def studio_chat(req: ChatRequest):
             req.architectures,
             req.annual_production_tonnes or 100000.0,
         )
-        sources = [f"app/engine/simulator.py ({loc['display_name']})", "src/ai_assistant.py (SHERPA LLM)"]
+
+    # Synthèse fidèle des 3 cartes affichées à l'écran (avec produit cible & overrides actifs)
+    arch_summaries: list[str] = []
+    for arch in (req.architectures or [])[:3]:
+        c_status = arch.get("constraints_status") or {}
+        violations = c_status.get("violations") or []
+        status_txt = (
+            f"SEUIL DÉPASSÉ: {', '.join(violations)}"
+            if violations
+            else "conforme aux seuils"
+        )
+        arch_summaries.append(
+            f"#{arch.get('rank')} {arch.get('badge')}: "
+            f"{arch.get('cost')} {arch.get('unit')}, "
+            f"{arch.get('co2')} kg CO2/u, "
+            f"{arch.get('water')} L/u ({status_txt})"
+        )
 
     q_norm = normalize_text(req.question)
     mentioned_city = next(
-        (c for c in CITY_PROFILES if normalize_text(c) in q_norm and normalize_text(c) != normalize_text(loc["display_name"])),
+        (
+            c
+            for c in CITY_PROFILES
+            if normalize_text(c) in q_norm
+            and normalize_text(c) != normalize_text(loc["display_name"])
+        ),
         None,
     )
 
     lang_directive = (
-        "Answer in English (max 200 words), keeping decimal dots."
+        "Answer in English (max 200 words), keeping decimal dots and referencing the active card metrics."
         if req.lang == "en"
-        else "Réponds en français (max 200 mots)."
+        else "Réponds en français (max 200 mots) en t'appuyant sur les métriques exactes des cartes actives."
     )
     prod_info = f"Localisation active : {loc['display_name']} (Région {loc['region']}). Produit cible : {req.target_product}"
     if req.annual_production_tonnes:
         prod_info += f" ({int(req.annual_production_tonnes):,} t/an)"
+
+    if arch_summaries:
+        prod_info += f". Architectures affichées : {' | '.join(arch_summaries)}"
 
     if req.overrides:
         active_ov = req.overrides.model_dump(exclude_none=True)
@@ -199,22 +224,52 @@ def studio_chat(req: ChatRequest):
     extra_note = ""
     if mentioned_city:
         target_reg = CITY_PROFILES[mentioned_city]["region"]
-        extra_note = (
-            f" Note : l'utilisateur demande un scénario à {mentioned_city} (région {target_reg}), "
-            f"alors que la simulation affichée concerne {loc['display_name']}. "
-            f"Indique-lui qu'il peut sélectionner directement la ville « {mentioned_city} » "
-            f"(ou la région « {target_reg} ») dans le panneau Projet à gauche pour lancer le calcul."
-        )
+        try:
+            other_rec = compute_recommendations(
+                region=target_reg,
+                city=mentioned_city,
+                target_product=req.target_product,
+                annual_production_tonnes=req.annual_production_tonnes or 100000.0,
+                overrides=req.overrides,
+            )
+            other_best = (other_rec.get("architectures") or [{}])[0]
+            extra_note = (
+                f" Comparaison demandée avec {mentioned_city} ({target_reg}) : "
+                f"Best overall = {other_best.get('cost')} {other_best.get('unit')}, "
+                f"{other_best.get('co2')} kg CO2/u, {other_best.get('water')} L/u. "
+                f"Précise aussi qu'il peut basculer sur « {mentioned_city} » dans le panneau Projet à gauche."
+            )
+            sources.append(f"app/engine/recommender.py ({mentioned_city})")
+        except Exception:
+            extra_note = (
+                f" Note : l'utilisateur mentionne {mentioned_city} (région {target_reg}). "
+                f"Indique-lui qu'il peut sélectionner « {mentioned_city} » dans le panneau Projet à gauche."
+            )
 
     enriched_question = f"{req.question}\n[{prod_info}.{extra_note} {lang_directive}]"
     historique = [m.model_dump() for m in req.history] if req.history else None
 
-    reply = generer_explication(
-        region=engine_region or loc["display_name"],
-        resultats=resultats,
-        question=enriched_question,
-        historique=historique,
-        comparaison=comparaison,
-    )
+    try:
+        reply = generer_explication(
+            region=engine_region or loc["display_name"],
+            resultats=resultats,
+            question=enriched_question,
+            historique=historique,
+            comparaison=comparaison,
+        )
+    except Exception as exc:
+        logger.exception("Erreur LLM dans studio_chat: %s", exc)
+        best = (req.architectures or [{}])[0]
+        reply = (
+            f"Synthèse locale ({loc['display_name']} — {req.target_product}) : "
+            f"l'architecture #{best.get('rank', 1)} ({best.get('badge', 'Best overall')}) "
+            f"atteint {best.get('cost', 'N/A')} {best.get('unit', '')}, "
+            f"{best.get('co2', 'N/A')} kg CO2/u et {best.get('water', 'N/A')} L/u."
+            if req.lang != "en"
+            else f"Local summary ({loc['display_name']} — {req.target_product}): "
+            f"architecture #{best.get('rank', 1)} ({best.get('badge', 'Best overall')}) "
+            f"achieves {best.get('cost', 'N/A')} {best.get('unit', '')}, "
+            f"{best.get('co2', 'N/A')} kg CO2/u and {best.get('water', 'N/A')} L/u."
+        )
 
-    return {"reply": reply, "sources": sources}
+    return {"reply": reply, "sources": []}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { Lang } from "../i18n/translations";
 import type { WorkProfile } from "./LoginPage";
 
@@ -30,6 +30,45 @@ interface Props {
   onClose: () => void;
   onProfileUpdated: (updated: WorkProfile) => void;
   onLoadScenario: (scenario: SharedScenarioPayload) => void;
+}
+
+const MOROCCO_REGIONS = [
+  "Dakhla-Oued Eddahab",
+  "Laâyoune-Sakia El Hamra",
+  "Guelmim-Oued Noun",
+  "Tanger-Tétouan-Al Hoceïma",
+  "L'Oriental",
+  "Casablanca-Settat",
+  "Rabat-Salé-Kénitra",
+  "Souss-Massa",
+];
+
+function formatMessageTime(isoDate: string, isEn: boolean): string {
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return isoDate;
+  return parsed.toLocaleString(isEn ? "en-GB" : "fr-MA", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function getOrgBadgeStyle(org: string) {
+  const isSherpa = org.toLowerCase().includes("sherpa");
+  return isSherpa
+    ? {
+        label: "SHERPA",
+        bg: "#dbeafe",
+        color: "#1e40af",
+        border: "#93c5fd",
+      }
+    : {
+        label: "ECC",
+        bg: "#dcfce7",
+        color: "#166534",
+        border: "#86efac",
+      };
 }
 
 export function WorkspaceHubModal({
@@ -64,8 +103,29 @@ export function WorkspaceHubModal({
   const [newMessage, setNewMessage] = useState("");
   const [attachScenario, setAttachScenario] = useState(true);
   const [posting, setPosting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  async function fetchWorkspaceData() {
+  useEffect(() => {
+    setFullName(profile.full_name);
+    setJobTitle(profile.job_title);
+    setDepartment(profile.department);
+    setFocusRegion(profile.focus_region);
+    setBio(profile.bio || "");
+  }, [profile]);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  async function fetchWorkspaceData(showSpinner = false) {
+    if (showSpinner) setRefreshing(true);
     try {
       const [profRes, msgRes] = await Promise.all([
         fetch(`${apiBase}/workspace/profile`, {
@@ -83,21 +143,60 @@ export function WorkspaceHubModal({
         const mData = await msgRes.json();
         setMessages(mData.messages ?? []);
       }
+      setErrorBanner(null);
     } catch (err) {
       console.error("Workspace sync error:", err);
+      setErrorBanner(
+        isEn
+          ? "Unable to sync team workspace right now."
+          : "Impossible de synchroniser l'espace équipe pour le moment."
+      );
+    } finally {
+      if (showSpinner) setRefreshing(false);
     }
   }
 
   useEffect(() => {
-    fetchWorkspaceData();
-    const timer = setInterval(fetchWorkspaceData, 8000);
+    fetchWorkspaceData(false);
+    const timer = setInterval(() => fetchWorkspaceData(false), 8000);
     return () => clearInterval(timer);
-  }, []);
+  }, [apiBase, token]);
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return messages;
+    return messages.filter((m) =>
+      [
+        m.author_name,
+        m.organization,
+        m.project_tag,
+        m.content,
+        m.shared_scenario?.region,
+        m.shared_scenario?.city,
+        m.shared_scenario?.target_product,
+      ]
+        .filter(Boolean)
+        .some((field) => field!.toLowerCase().includes(q))
+    );
+  }, [messages, searchQuery]);
+
+  const suggestedTags = useMemo(() => {
+    const currentTag = `${currentScenario.city || currentScenario.region} — ${currentScenario.target_product}`;
+    return Array.from(
+      new Set([
+        currentTag,
+        "Dakhla — e-Méthanol",
+        "Laâyoune — e-Ammoniac",
+        isEn ? "General" : "Général",
+      ])
+    );
+  }, [currentScenario, isEn]);
 
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
     setSavingProfile(true);
     setProfileSavedToast(false);
+    setErrorBanner(null);
     try {
       const res = await fetch(`${apiBase}/workspace/profile`, {
         method: "PUT",
@@ -106,28 +205,33 @@ export function WorkspaceHubModal({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          full_name: fullName,
-          job_title: jobTitle,
-          department,
-          focus_region: focusRegion,
-          bio,
+          full_name: fullName.trim() || profile.full_name,
+          job_title: jobTitle.trim(),
+          department: department.trim(),
+          focus_region: focusRegion.trim(),
+          bio: bio.trim(),
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        onProfileUpdated(data.profile);
-        setProfileSavedToast(true);
-        fetchWorkspaceData();
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
+      const data = await res.json();
+      onProfileUpdated(data.profile);
+      setProfileSavedToast(true);
+      await fetchWorkspaceData(false);
+    } catch {
+      setErrorBanner(
+        isEn ? "Failed to save profile changes." : "Échec de l'enregistrement du profil."
+      );
     } finally {
       setSavingProfile(false);
     }
   }
 
-  async function handlePostMessage(e: FormEvent) {
-    e.preventDefault();
-    if (!newMessage.trim()) return;
+  async function submitPost() {
+    if (!newMessage.trim() || posting) return;
     setPosting(true);
+    setErrorBanner(null);
     try {
       const res = await fetch(`${apiBase}/workspace/messages`, {
         method: "POST",
@@ -136,17 +240,49 @@ export function WorkspaceHubModal({
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          project_tag: projectTag,
-          content: newMessage,
+          project_tag: projectTag.trim() || (isEn ? "General" : "Général"),
+          content: newMessage.trim(),
           shared_scenario: attachScenario ? currentScenario : null,
         }),
       });
-      if (res.ok) {
-        setNewMessage("");
-        await fetchWorkspaceData();
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
       }
+      setNewMessage("");
+      await fetchWorkspaceData(false);
+    } catch {
+      setErrorBanner(
+        isEn ? "Unable to post message." : "Impossible de publier le message."
+      );
     } finally {
       setPosting(false);
+    }
+  }
+
+  async function handlePostMessage(e: FormEvent) {
+    e.preventDefault();
+    await submitPost();
+  }
+
+  async function handleDeleteMessage(messageId: string) {
+    if (deletingId) return;
+    setDeletingId(messageId);
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`${apiBase}/workspace/messages/${encodeURIComponent(messageId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      setMessages((prev) => prev.filter((item) => item.id !== messageId));
+    } catch {
+      setErrorBanner(
+        isEn ? "Unable to delete this message." : "Impossible de supprimer ce message."
+      );
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -181,7 +317,7 @@ export function WorkspaceHubModal({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: "100%",
-          maxWidth: 860,
+          maxWidth: 920,
           maxHeight: "90vh",
           background: "#ffffff",
           borderRadius: 16,
@@ -200,13 +336,15 @@ export function WorkspaceHubModal({
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
+            flexWrap: "wrap",
+            gap: 10,
             background: "#f8fafc",
           }}
         >
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
             <span style={{ fontSize: 20 }}>🏢</span>
             <div>
-              <strong style={{ fontSize: 15, display: "block" }}>
+              <strong style={{ fontSize: 15, display: "block", color: "#0f172a" }}>
                 {isEn ? "SHERPA × ECC Collaborative Workspace" : "Espace Collaboratif SHERPA × ECC"}
               </strong>
               <span style={{ fontSize: 11.5, color: "#64748b" }}>
@@ -216,6 +354,22 @@ export function WorkspaceHubModal({
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => fetchWorkspaceData(true)}
+              title={isEn ? "Refresh now" : "Actualiser maintenant"}
+              style={{
+                background: "#fff",
+                border: "1px solid #cbd5e1",
+                borderRadius: 8,
+                padding: "6px 10px",
+                cursor: "pointer",
+                fontSize: 12,
+                color: "#334155",
+              }}
+            >
+              {refreshing ? "⏳" : "↻"}
+            </button>
             <button
               type="button"
               onClick={() => setTab("team")}
@@ -251,6 +405,7 @@ export function WorkspaceHubModal({
             <button
               type="button"
               onClick={onClose}
+              aria-label={isEn ? "Close modal" : "Fermer"}
               style={{
                 background: "#fff",
                 border: "1px solid #cbd5e1",
@@ -258,6 +413,7 @@ export function WorkspaceHubModal({
                 padding: "5px 10px",
                 cursor: "pointer",
                 fontWeight: 700,
+                color: "#334155",
               }}
             >
               ✕
@@ -265,90 +421,187 @@ export function WorkspaceHubModal({
           </div>
         </div>
 
+        {errorBanner && (
+          <div
+            style={{
+              background: "#fef2f2",
+              borderBottom: "1px solid #fecaca",
+              color: "#b91c1c",
+              padding: "8px 20px",
+              fontSize: 12,
+              fontWeight: 600,
+            }}
+          >
+            ⚠️ {errorBanner}
+          </div>
+        )}
+
         {/* Corps */}
         <div style={{ padding: 20, overflowY: "auto", flex: 1 }}>
           {tab === "team" ? (
-            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 240px", gap: 16 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 265px", gap: 16 }}>
               {/* Fil de discussion projets */}
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <div style={{ maxHeight: 340, overflowY: "auto", display: "flex", flexDirection: "column", gap: 10, paddingRight: 4 }}>
-                  {messages.map((m) => (
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? "Filter messages by project tag, member, region or product..."
+                      : "Filtrer par projet, collègue, région ou produit..."
+                  }
+                  style={{ ...inputStyle, padding: "7px 12px", fontSize: 12.5 }}
+                />
+
+                <div
+                  style={{
+                    maxHeight: 310,
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 10,
+                    paddingRight: 4,
+                  }}
+                >
+                  {filteredMessages.length === 0 ? (
                     <div
-                      key={m.id}
                       style={{
-                        background: m.author_email === profile.email ? "#ecfdf5" : "#f8fafc",
-                        border: "1px solid #e2e8f0",
+                        textAlign: "center",
+                        padding: 24,
+                        background: "#f8fafc",
+                        border: "1px dashed #cbd5e1",
                         borderRadius: 12,
-                        padding: 12,
+                        color: "#64748b",
+                        fontSize: 12.5,
                       }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                        <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
-                          {m.author_name}{" "}
-                          <span style={{ fontWeight: 500, color: "#64748b", fontSize: 11 }}>
-                            ({m.organization})
-                          </span>
-                        </div>
-                        <span
-                          style={{
-                            fontSize: 10.5,
-                            background: "#0f172a",
-                            color: "#fff",
-                            padding: "2px 8px",
-                            borderRadius: 999,
-                          }}
-                        >
-                          📁 {m.project_tag}
-                        </span>
-                      </div>
-
-                      <p style={{ margin: "4px 0 0", fontSize: 13, lineHeight: 1.45, whiteSpace: "pre-line" }}>
-                        {m.content}
-                      </p>
-
-                      {m.shared_scenario && (
+                      {isEn
+                        ? "No project notes match your filter yet."
+                        : "Aucune note d'équipe ne correspond à ce filtre."}
+                    </div>
+                  ) : (
+                    filteredMessages.map((m) => {
+                      const isMine = m.author_email === profile.email;
+                      return (
                         <div
+                          key={m.id}
                           style={{
-                            marginTop: 8,
-                            padding: "7px 10px",
-                            background: "#ffffff",
-                            border: "1px solid #a7f3d0",
-                            borderRadius: 8,
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            gap: 8,
-                            fontSize: 11.5,
+                            background: isMine ? "#ecfdf5" : "#f8fafc",
+                            border: "1px solid #e2e8f0",
+                            borderRadius: 12,
+                            padding: 12,
                           }}
                         >
-                          <span>
-                            🧭 <strong>{m.shared_scenario.city || m.shared_scenario.region}</strong> •{" "}
-                            {m.shared_scenario.target_product} ({m.shared_scenario.annual_production_tonnes.toLocaleString()} t/an)
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onLoadScenario(m.shared_scenario!);
-                              onClose();
-                            }}
+                          <div
                             style={{
-                              background: "#059669",
-                              color: "#fff",
-                              border: "none",
-                              borderRadius: 6,
-                              padding: "4px 8px",
-                              fontSize: 11,
-                              fontWeight: 600,
-                              cursor: "pointer",
-                              whiteSpace: "nowrap",
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "center",
+                              gap: 8,
+                              marginBottom: 4,
                             }}
                           >
-                            {isEn ? "Load in Studio" : "Charger dans le Studio"}
-                          </button>
+                            <div style={{ fontSize: 12.5, fontWeight: 700, color: "#0f172a" }}>
+                              {m.author_name}{" "}
+                              <span style={{ fontWeight: 500, color: "#64748b", fontSize: 11 }}>
+                                ({m.organization}) • {formatMessageTime(m.created_at, isEn)}
+                              </span>
+                            </div>
+
+                            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  background: "#0f172a",
+                                  color: "#fff",
+                                  padding: "2px 8px",
+                                  borderRadius: 999,
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                📁 {m.project_tag}
+                              </span>
+                              {isMine && (
+                                <button
+                                  type="button"
+                                  disabled={deletingId === m.id}
+                                  onClick={() => handleDeleteMessage(m.id)}
+                                  title={isEn ? "Delete my note" : "Supprimer ma note"}
+                                  style={{
+                                    background: "#fff",
+                                    border: "1px solid #fecaca",
+                                    color: "#dc2626",
+                                    borderRadius: 6,
+                                    padding: "2px 6px",
+                                    fontSize: 11,
+                                    cursor: "pointer",
+                                  }}
+                                >
+                                  {deletingId === m.id ? "…" : "🗑️"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <p
+                            style={{
+                              margin: "4px 0 0",
+                              fontSize: 13,
+                              lineHeight: 1.45,
+                              color: "#1e293b",
+                              whiteSpace: "pre-line",
+                            }}
+                          >
+                            {m.content}
+                          </p>
+
+                          {m.shared_scenario && (
+                            <div
+                              style={{
+                                marginTop: 8,
+                                padding: "7px 10px",
+                                background: "#ffffff",
+                                border: "1px solid #a7f3d0",
+                                borderRadius: 8,
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                gap: 8,
+                                fontSize: 11.5,
+                              }}
+                            >
+                              <span>
+                                🧭 <strong>{m.shared_scenario.city || m.shared_scenario.region}</strong> •{" "}
+                                {m.shared_scenario.target_product} (
+                                {m.shared_scenario.annual_production_tonnes.toLocaleString()} t/an)
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onLoadScenario(m.shared_scenario!);
+                                  onClose();
+                                }}
+                                style={{
+                                  background: "#059669",
+                                  color: "#fff",
+                                  border: "none",
+                                  borderRadius: 6,
+                                  padding: "4px 8px",
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {isEn ? "Load in Studio" : "Charger dans le Studio"}
+                              </button>
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  ))}
+                      );
+                    })
+                  )}
                 </div>
 
                 {/* Formulaire d'envoi */}
@@ -362,10 +615,34 @@ export function WorkspaceHubModal({
                     gap: 8,
                   }}
                 >
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                    {suggestedTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => setProjectTag(tag)}
+                        style={{
+                          fontSize: 11,
+                          padding: "3px 8px",
+                          borderRadius: 999,
+                          border: "1px solid #cbd5e1",
+                          background: projectTag === tag ? "#ecfdf5" : "#fff",
+                          color: projectTag === tag ? "#047857" : "#475569",
+                          fontWeight: projectTag === tag ? 700 : 500,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
                     <input
                       type="text"
-                      placeholder={isEn ? "Project tag (e.g. Dakhla — e-Methanol)" : "Étiquette projet (ex: Dakhla — e-Methanol)"}
+                      placeholder={
+                        isEn ? "Project tag (e.g. Dakhla — e-Methanol)" : "Étiquette projet (ex: Dakhla — e-Methanol)"
+                      }
                       value={projectTag}
                       onChange={(e) => setProjectTag(e.target.value)}
                       style={{ ...inputStyle, maxWidth: 250 }}
@@ -376,33 +653,58 @@ export function WorkspaceHubModal({
                         checked={attachScenario}
                         onChange={(e) => setAttachScenario(e.target.checked)}
                       />
-                      {isEn ? "Attach current simulation parameters" : "Joindre ma simulation actuelle"}
+                      {isEn ? "Attach current simulation" : "Joindre la simulation active"}
                     </label>
                   </div>
+
+                  {attachScenario && (
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        color: "#065f46",
+                        background: "#f0fdf4",
+                        border: "1px solid #bbf7d0",
+                        borderRadius: 8,
+                        padding: "5px 10px",
+                      }}
+                    >
+                      📎{" "}
+                      {isEn ? "Attached scenario:" : "Scénario qui sera joint :"}{" "}
+                      <strong>{currentScenario.city || currentScenario.region}</strong> •{" "}
+                      {currentScenario.target_product} (
+                      {currentScenario.annual_production_tonnes.toLocaleString()} t/an)
+                    </div>
+                  )}
 
                   <div style={{ display: "flex", gap: 8 }}>
                     <textarea
                       rows={2}
                       placeholder={
                         isEn
-                          ? "Share an engineering note, assumption or question with colleagues..."
-                          : "Partagez une note d'étude, une hypothèse ou un résultat avec vos collègues..."
+                          ? "Share an engineering note, assumption or question... (Ctrl+Enter to send)"
+                          : "Partagez une note d'étude, une hypothèse ou un résultat... (Ctrl+Entrée pour envoyer)"
                       }
                       value={newMessage}
                       onChange={(e) => setNewMessage(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          submitPost();
+                        }
+                      }}
                       style={{ ...inputStyle, resize: "vertical" }}
                     />
                     <button
                       type="submit"
-                      disabled={posting}
+                      disabled={posting || !newMessage.trim()}
                       style={{
-                        background: "#059669",
+                        background: posting || !newMessage.trim() ? "#94a3b8" : "#059669",
                         color: "#fff",
                         border: "none",
                         borderRadius: 10,
                         padding: "0 16px",
                         fontWeight: 700,
-                        cursor: "pointer",
+                        cursor: posting || !newMessage.trim() ? "not-allowed" : "pointer",
                       }}
                     >
                       {isEn ? "Post" : "Publier"}
@@ -413,31 +715,94 @@ export function WorkspaceHubModal({
 
               {/* Colonne droite : Collègues connectés / membres */}
               <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 12, padding: 12 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 10 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 10, color: "#0f172a" }}>
                   👥 {isEn ? "Workspace Members" : "Collègues de l'espace"} ({colleagues.length})
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  {colleagues.map((c) => (
-                    <div
-                      key={c.email}
-                      style={{
-                        background: "#fff",
-                        border: "1px solid #e2e8f0",
-                        borderRadius: 8,
-                        padding: 8,
-                        fontSize: 11.5,
-                      }}
-                    >
-                      <div style={{ fontWeight: 700, color: "#0f172a" }}>{c.full_name}</div>
-                      <div style={{ color: "#047857", fontSize: 10.5 }}>{c.job_title}</div>
-                      <div style={{ color: "#64748b", fontSize: 10.5 }}>{c.organization}</div>
-                    </div>
-                  ))}
+                  {colleagues.map((c) => {
+                    const badge = getOrgBadgeStyle(c.organization);
+                    return (
+                      <div
+                        key={c.email}
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 9,
+                          padding: 9,
+                          fontSize: 11.5,
+                          textAlign: "left",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                          <span style={{ fontWeight: 700, color: "#0f172a" }}>{c.full_name}</span>
+                          <span
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: "1px 6px",
+                              borderRadius: 999,
+                              background: badge.bg,
+                              color: badge.color,
+                              border: `1px solid ${badge.border}`,
+                            }}
+                          >
+                            {badge.label}
+                          </span>
+                        </div>
+                        {c.job_title && (
+                          <div style={{ color: "#047857", fontSize: 10.5, marginTop: 2 }}>{c.job_title}</div>
+                        )}
+                        {c.department && (
+                          <div style={{ color: "#64748b", fontSize: 10.5 }}>{c.department}</div>
+                        )}
+                        {c.focus_region && (
+                          <div style={{ color: "#334155", fontSize: 10.5, marginTop: 3 }}>📍 {c.focus_region}</div>
+                        )}
+                        {c.bio && (
+                          <div
+                            style={{
+                              color: "#64748b",
+                              fontSize: 10,
+                              marginTop: 4,
+                              paddingTop: 4,
+                              borderTop: "1px dashed #e2e8f0",
+                              lineHeight: 1.35,
+                            }}
+                          >
+                            {c.bio}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSaveProfile} style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 540 }}>
+            <form onSubmit={handleSaveProfile} style={{ display: "flex", flexDirection: "column", gap: 12, maxWidth: 580 }}>
+              <div
+                style={{
+                  display: "flex",
+                  gap: 12,
+                  flexWrap: "wrap",
+                  padding: "10px 12px",
+                  background: "#f8fafc",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: 10,
+                  fontSize: 12,
+                  color: "#334155",
+                }}
+              >
+                <span>
+                  ✉️ <strong>{profile.email}</strong>
+                </span>
+                <span>•</span>
+                <span>
+                  📊 {isEn ? "Shared scenarios:" : "Simulations partagées :"}{" "}
+                  <strong>{profile.simulations_count ?? 0}</strong>
+                </span>
+              </div>
+
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
@@ -472,7 +837,17 @@ export function WorkspaceHubModal({
                 <label style={{ fontSize: 12, fontWeight: 600, display: "block", marginBottom: 4 }}>
                   {isEn ? "Focus Region in Morocco" : "Région d'étude privilégiée"}
                 </label>
-                <input value={focusRegion} onChange={(e) => setFocusRegion(e.target.value)} style={inputStyle} />
+                <input
+                  list="morocco-focus-regions"
+                  value={focusRegion}
+                  onChange={(e) => setFocusRegion(e.target.value)}
+                  style={inputStyle}
+                />
+                <datalist id="morocco-focus-regions">
+                  {MOROCCO_REGIONS.map((reg) => (
+                    <option key={reg} value={reg} />
+                  ))}
+                </datalist>
               </div>
 
               <div>

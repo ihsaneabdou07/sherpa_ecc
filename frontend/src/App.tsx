@@ -73,7 +73,6 @@ interface StudioRecommendResponse {
 interface ChatMessage {
   role: "user" | "assistant";
   text: string;
-  sources?: string[];
 }
 
 interface StudioOverridesPayload {
@@ -115,7 +114,7 @@ export function App() {
   const [targetProduct, setTargetProduct] = useState("e-Methanol");
   const [production, setProduction] = useState(100000);
 
-  // Nouveaux paramètres économiques, carbone, eau & seuils
+  // Paramètres économiques, carbone, eau & seuils cibles
   const [showAdvanced, setShowAdvanced] = useState(true);
   const [carbonPrice, setCarbonPrice] = useState<string>("");
   const [waterCost, setWaterCost] = useState<string>("");
@@ -133,6 +132,8 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+
+  const currentDisplayLocation = selectedCity ? `${selectedCity} (${regionName})` : regionName;
 
   function buildOverridesPayload(
     overridesState = {
@@ -225,7 +226,7 @@ export function App() {
       const chatJson = await chatRes.json();
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", text: chatJson.reply, sources: chatJson.sources },
+        { role: "assistant", text: chatJson.reply },
       ]);
     } catch (err) {
       console.error("Erreur Chat:", err);
@@ -408,7 +409,6 @@ export function App() {
     studioData?.architectures[0] ??
     null;
 
-  const currentDisplayLocation = selectedCity ? `${selectedCity} (${regionName})` : regionName;
   const activeOverridesCount = Object.keys(buildOverridesPayload() ?? {}).length;
 
   const fieldLabelStyle = {
@@ -426,6 +426,7 @@ export function App() {
     borderRadius: 7,
     border: "1px solid #cbd5e1",
     fontSize: 12,
+    color: "#0f172a",
     background: "#fff",
   };
 
@@ -673,14 +674,14 @@ export function App() {
               min={1}
               value={production}
               onChange={(e) => setProduction(Math.max(1, Number(e.target.value)))}
-              style={{ width: "100%", minWidth: 0, border: "none", padding: "8px 10px", fontSize: 13 }}
+              style={{ width: "100%", minWidth: 0, border: "none", padding: "8px 10px", fontSize: 13, color: "#0f172a" }}
             />
             <span style={{ background: "#f8fafc", padding: "8px 10px", fontSize: 11, color: "#64748b", whiteSpace: "nowrap" }}>
               {t.tonnesPerYear}
             </span>
           </div>
 
-          {/* Nouveaux inputs : Coût, CO2, Eau & Seuils */}
+          {/* Paramètres : Coût, CO2, Eau & Seuils */}
           <div
             style={{
               marginTop: 14,
@@ -753,10 +754,8 @@ export function App() {
                       {lang === "en" ? "CO2 price (€/t)" : "Prix CO2 (€/t)"}
                     </label>
                     <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      max="500"
+                      type="text"
+                      inputMode="decimal"
                       placeholder="0"
                       value={carbonPrice}
                       onChange={(e) => setCarbonPrice(e.target.value)}
@@ -768,10 +767,8 @@ export function App() {
                       {lang === "en" ? "Water (€/m³)" : "Eau (€/m³)"}
                     </label>
                     <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      max="50"
+                      type="text"
+                      inputMode="decimal"
                       placeholder="1.5"
                       value={waterCost}
                       onChange={(e) => setWaterCost(e.target.value)}
@@ -785,10 +782,8 @@ export function App() {
                     {lang === "en" ? "Grid factor (kg CO2/kWh)" : "Facteur mix (kg CO2/kWh)"}
                   </label>
                   <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    max="1.5"
+                    type="text"
+                    inputMode="decimal"
                     placeholder="0.05"
                     value={gridEmissionFactor}
                     onChange={(e) => setGridEmissionFactor(e.target.value)}
@@ -814,9 +809,8 @@ export function App() {
                       {lang === "en" ? "Max cost" : "Coût max"}
                     </label>
                     <input
-                      type="number"
-                      step="0.1"
-                      min="0.01"
+                      type="text"
+                      inputMode="decimal"
                       placeholder="—"
                       value={maxCost}
                       onChange={(e) => setMaxCost(e.target.value)}
@@ -828,9 +822,8 @@ export function App() {
                       {lang === "en" ? "Max CO2 (kg/u)" : "CO2 max (kg/u)"}
                     </label>
                     <input
-                      type="number"
-                      step="0.05"
-                      min="0"
+                      type="text"
+                      inputMode="decimal"
                       placeholder="—"
                       value={maxCo2}
                       onChange={(e) => setMaxCo2(e.target.value)}
@@ -844,9 +837,8 @@ export function App() {
                     {lang === "en" ? "Max water (L/unit)" : "Eau max (L/unité)"}
                   </label>
                   <input
-                    type="number"
-                    step="0.5"
-                    min="0"
+                    type="text"
+                    inputMode="decimal"
                     placeholder="—"
                     value={maxWater}
                     onChange={(e) => setMaxWater(e.target.value)}
@@ -1233,24 +1225,6 @@ export function App() {
                     <span>{m.role === "user" ? t.you : t.assistantName}</span>
                   </div>
                   {m.text}
-                  {m.sources && m.sources.length > 0 && (
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-                      {m.sources.map((s) => (
-                        <span
-                          key={s}
-                          style={{
-                            fontSize: 10.5,
-                            background: "#fff",
-                            border: "1px solid #cbd5e1",
-                            padding: "2px 6px",
-                            borderRadius: 6,
-                          }}
-                        >
-                          📄 {s}
-                        </span>
-                      ))}
-                    </div>
-                  )}
                 </div>
               ))}
               {chatLoading && (
@@ -1272,7 +1246,7 @@ export function App() {
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSendChat()}
-              style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 12.5 }}
+              style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 12.5, color: "#0f172a" }}
             />
             <button
               type="button"

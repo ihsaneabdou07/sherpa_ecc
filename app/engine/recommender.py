@@ -108,10 +108,19 @@ def compute_recommendations(
         else loc["desal_share"]
     )
 
-# Dans app/engine/recommender.py, remplace la boucle for dans compute_recommendations :
-
     architectures: List[dict] = []
-    for arch_id, rank, label, color, ratio, default_storage, ev_share, default_water_eff, cost_factor, water_factor in ARCHITECTURE_CONFIGS:
+    for (
+        arch_id,
+        rank,
+        label,
+        color,
+        ratio,
+        default_storage,
+        ev_share,
+        default_water_eff,
+        cost_factor,
+        water_factor,
+    ) in ARCHITECTURE_CONFIGS:
         storage_h = (
             overrides.storage_duration_hours
             if overrides and overrides.storage_duration_hours is not None
@@ -138,58 +147,69 @@ def compute_recommendations(
             )
         )
         m = sim["metrics"]
-        cost_val = round(m["lcoh_eur_per_kg"] * prod["cost_mult"] * cost_factor, 2)
+        lcoh_val = float(m.get("lcoh_eur_per_kg", 0.0))
+        co2_intensity = float(m.get("h2_carbon_intensity_kg_co2e_per_kg", 0.0))
+        eff_ely = float(m.get("effective_electrolyzer_efficiency", 0.65))
+
+        cost_val = round(lcoh_val * prod["cost_mult"] * cost_factor, 2)
         co2_mult_arch = 1.12 if rank == 2 else (0.78 if rank == 3 else 1.0)
-        co2_val = round(m["h2_carbon_intensity_kg_co2e_per_kg"] * prod["co2_mult"] * co2_mult_arch, 2)
+        co2_val = round(co2_intensity * prod["co2_mult"] * co2_mult_arch, 2)
         water_val = round(prod["water_mult"] * water_factor / max(0.5, water_eff), 1)
 
-        # Décomposition du coût unitaire dans l'unité du produit cible
-        fixed_share = m["lcoh_fixed_share_pct"] / 100.0
+        fixed_share = float(m.get("lcoh_fixed_share_pct", 35.0)) / 100.0
         capex_part = round(cost_val * fixed_share, 3)
-        water_part = round(m["water_cost_eur_per_kg_h2"] * prod["cost_mult"] * cost_factor, 3)
-        carbon_part = round(m["carbon_cost_eur_per_kg_h2"] * prod["cost_mult"] * cost_factor, 3)
+        water_part = round(
+            float(m.get("water_cost_eur_per_kg_h2", 0.0)) * prod["cost_mult"] * cost_factor,
+            3,
+        )
+        carbon_part = round(
+            float(m.get("carbon_cost_eur_per_kg_h2", 0.0)) * prod["cost_mult"] * cost_factor,
+            3,
+        )
         elec_part = round(max(0.0, cost_val - capex_part - water_part - carbon_part), 3)
 
-        architectures.append({
-            "id": arch_id,
-            "rank": rank,
-            "badge": label,
-            "color": color,
-            "cost": cost_val,
-            "unit": prod["unit"],
-            "co2": co2_val,
-            "water": water_val,
-            "trl": prod["trl"],
-            "constraints_status": _evaluate_constraints(cost_val, co2_val, water_val, overrides),
-            "radar": {
-                "cost_score": sim["decision_axes"]["economique"],
-                "co2_score": sim["decision_axes"]["environnemental"],
-                "water_score": round(min(100.0, water_eff * 72), 1),
-                "trl_score": 82 if rank == 1 else (86 if rank == 2 else 74),
-                "efficiency_score": round(m["effective_electrolyzer_efficiency"] * 115, 1),
-            },
-            "breakdown": {
-                "capex_cost": capex_part,
-                "electricity_cost": elec_part,
-                "water_cost": water_part,
-                "carbon_cost": carbon_part,
-                "flh_h2_hours": m["flh_h2_hours"],
-                "electrolyzer_efficiency_pct": round(m["effective_electrolyzer_efficiency"] * 100, 1),
-                "specific_energy_kwh_per_kg": m.get("specific_energy_kwh_per_kg", 52.0),
-                "capex_eur_per_kw": m["capex_eur_per_kw"],
-                "flexibility_index": m["system_flexibility_index"],
-                "water_energy_intensity_kwh_m3": m["water_energy_intensity_kwh_per_m3"],
-            },
-            "design_params": {
-                "ely_res_ratio": ratio,
-                "electrolyzer_capacity_mw": round(cap_mw, 1),
-                "res_capacity_mw": round(cap_mw / ratio, 1),
-                "storage_duration_hours": storage_h,
-                "ev_smart_charging_share_pct": round(ev_share * 100),
-                "desalination_share_pct": round(effective_desal * 100),
-            },
-            "assumptions": sim["assumptions_used"],
-        })
+        architectures.append(
+            {
+                "id": arch_id,
+                "rank": rank,
+                "badge": label,
+                "color": color,
+                "cost": cost_val,
+                "unit": prod["unit"],
+                "co2": co2_val,
+                "water": water_val,
+                "trl": prod["trl"],
+                "constraints_status": _evaluate_constraints(cost_val, co2_val, water_val, overrides),
+                "radar": {
+                    "cost_score": sim["decision_axes"]["economique"],
+                    "co2_score": sim["decision_axes"]["environnemental"],
+                    "water_score": round(min(100.0, water_eff * 72), 1),
+                    "trl_score": 82 if rank == 1 else (86 if rank == 2 else 74),
+                    "efficiency_score": round(eff_ely * 115, 1),
+                },
+                "breakdown": {
+                    "capex_cost": capex_part,
+                    "electricity_cost": elec_part,
+                    "water_cost": water_part,
+                    "carbon_cost": carbon_part,
+                    "flh_h2_hours": m.get("flh_h2_hours", 0),
+                    "electrolyzer_efficiency_pct": round(eff_ely * 100, 1),
+                    "specific_energy_kwh_per_kg": m.get("specific_energy_kwh_per_kg", 52.0),
+                    "capex_eur_per_kw": m.get("capex_eur_per_kw", 0),
+                    "flexibility_index": m.get("system_flexibility_index", 0),
+                    "water_energy_intensity_kwh_m3": m.get("water_energy_intensity_kwh_per_m3", 0),
+                },
+                "design_params": {
+                    "ely_res_ratio": ratio,
+                    "electrolyzer_capacity_mw": round(cap_mw, 1),
+                    "res_capacity_mw": round(cap_mw / ratio, 1),
+                    "storage_duration_hours": storage_h,
+                    "ev_smart_charging_share_pct": round(ev_share * 100),
+                    "desalination_share_pct": round(effective_desal * 100),
+                },
+                "assumptions": sim["assumptions_used"],
+            }
+        )
 
     pareto_others = [
         {
@@ -203,7 +223,18 @@ def compute_recommendations(
     for mult in (0.80, 0.90, 1.00, 1.10, 1.20):
         flh_test = round(effective_flh * mult)
         point = {"flh": flh_test, "label": f"{int((mult - 1) * 100):+d}%"}
-        for arch_id, _, label, _, ratio, default_storage, ev_share, default_water_eff, cost_factor, _ in ARCHITECTURE_CONFIGS:
+        for (
+            arch_id,
+            _,
+            label,
+            _,
+            ratio,
+            default_storage,
+            ev_share,
+            default_water_eff,
+            cost_factor,
+            _,
+        ) in ARCHITECTURE_CONFIGS:
             storage_h = (
                 overrides.storage_duration_hours
                 if overrides and overrides.storage_duration_hours is not None
@@ -228,7 +259,12 @@ def compute_recommendations(
                     overrides=overrides,
                 )
             )
-            point[arch_id] = round(sim_s["metrics"]["lcoh_eur_per_kg"] * prod["cost_mult"] * cost_factor, 2)
+            point[arch_id] = round(
+                float(sim_s["metrics"].get("lcoh_eur_per_kg", 0.0))
+                * prod["cost_mult"]
+                * cost_factor,
+                2,
+            )
         sensitivity_curve.append(point)
 
     return {
@@ -249,21 +285,27 @@ def build_fallback_resultats(architectures: List[dict], annual_tonnes: float) ->
     ratios = [75, 90, 65]
     entries = []
     for idx, arch in enumerate(architectures[:3]):
-        entries.append({
-            "architecture": arch.get("badge", f"Architecture {idx + 1}"),
-            "lcoh_eur_kg": float(arch.get("cost", 0.0)),
-            "co2_kg_par_kg": float(arch.get("co2", 0.0)),
-            "ratio_pct": ratios[idx] if idx < len(ratios) else 75,
-            "puissance_kw": cap_kw,
-        })
+        entries.append(
+            {
+                "architecture": arch.get("badge", f"Architecture {idx + 1}"),
+                "lcoh_eur_kg": float(arch.get("cost", 0.0)),
+                "co2_kg_par_kg": float(arch.get("co2", 0.0)),
+                "ratio_pct": ratios[idx] if idx < len(ratios) else 75,
+                "puissance_kw": cap_kw,
+            }
+        )
     while len(entries) < 3:
-        entries.append(entries[-1] if entries else {
-            "architecture": "Best overall",
-            "lcoh_eur_kg": 0.0,
-            "co2_kg_par_kg": 0.0,
-            "ratio_pct": 75,
-            "puissance_kw": cap_kw,
-        })
+        entries.append(
+            entries[-1]
+            if entries
+            else {
+                "architecture": "Best overall",
+                "lcoh_eur_kg": 0.0,
+                "co2_kg_par_kg": 0.0,
+                "ratio_pct": 75,
+                "puissance_kw": cap_kw,
+            }
+        )
     return {
         "best_overall": entries[0],
         "lowest_cost": entries[1],
