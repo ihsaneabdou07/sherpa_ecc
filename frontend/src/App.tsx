@@ -295,7 +295,6 @@ export function App() {
   const [targetProduct, setTargetProduct] = useState<string>("e-Methanol");
   const [production, setProduction] = useState(100000);
 
-  // Paramètres économiques, carbone, eau & seuils cibles
   const [showAdvanced, setShowAdvanced] = useState(true);
   const [carbonPrice, setCarbonPrice] = useState<string>("");
   const [waterCost, setWaterCost] = useState<string>("");
@@ -310,7 +309,6 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  // État du comparateur multi-scénarios (2 ou 3 scénarios)
   const [scenarios, setScenarios] = useState<ScenarioConfig[]>(DEFAULT_SCENARIOS);
   const [includeThirdScenario, setIncludeThirdScenario] = useState<boolean>(true);
   const [evaluatedScenarios, setEvaluatedScenarios] = useState<Record<string, EvaluatedScenarioResult>>({});
@@ -779,7 +777,7 @@ export function App() {
       <style>{`
         .studio-grid {
           display: grid;
-          grid-template-columns: minmax(265px, 285px) minmax(0, 1.35fr) minmax(330px, 390px);
+          grid-template-columns: 275px minmax(0, 1.3fr) 340px;
           gap: 14px;
           width: 100%;
           box-sizing: border-box;
@@ -795,12 +793,12 @@ export function App() {
         }
         .arch-cards-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(225px, 1fr));
+          grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
           gap: 12px;
         }
         .four-axes-grid {
           display: grid;
-          grid-template-columns: repeat(4, minmax(0, 1fr));
+          grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 10px;
           margin-bottom: 14px;
         }
@@ -815,10 +813,7 @@ export function App() {
           grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 8px;
         }
-        @media (max-width: 1120px) {
-          .four-axes-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-          }
+        @media (max-width: 1180px) {
           .studio-grid:not(.studio-grid--full) {
             grid-template-columns: 270px minmax(0, 1fr);
           }
@@ -1469,52 +1464,52 @@ export function App() {
                     </div>
 
                     <div className="four-axes-grid" style={{ marginBottom: 0 }}>
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "9px 11px" }}>
+                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                           💰 {lang === "en" ? "1. COST" : "1. COÛT"}
                         </div>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
                           {selectedArch.cost} {selectedArch.unit}
                         </div>
-                        <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1 }}>
+                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
                           {lang === "en" ? "Cost score" : "Score coût"} : {selectedArch.radar.cost_score}/100
                         </div>
                       </div>
 
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "9px 11px" }}>
+                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                           🌿 {lang === "en" ? "2. RESOURCES" : "2. RESSOURCES"}
                         </div>
-                        <div style={{ fontSize: 13.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                        <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
                           {selectedArch.co2} kg CO₂ · {selectedArch.water} L
                         </div>
-                        <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1 }}>
+                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
                           {selectedTotalEnergyGwh != null
                             ? `${lang === "en" ? "Energy" : "Énergie"} : ${selectedTotalEnergyGwh} GWh/an`
                             : `${lang === "en" ? "Efficiency" : "Efficacité"} : ${selectedArch.radar.efficiency_score}/100`}
                         </div>
                       </div>
 
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "9px 11px" }}>
+                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                           🛡️ {lang === "en" ? "3. RELIABILITY & AVAILABILITY" : "3. FIABILITÉ & DISPONIBILITÉ"}
                         </div>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: "#047857", marginTop: 2 }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 800, color: "#047857", marginTop: 2 }}>
                           {selectedReliability.availabilityPct} % {lang === "en" ? "avail." : "dispo."}
                         </div>
-                        <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1 }}>
+                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
                           {lang === "en" ? "Robustness" : "Robustesse"} : {selectedReliability.robustnessScore}/100 · {selectedArch.trl}
                         </div>
                       </div>
 
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "9px 11px" }}>
+                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                           🏭 {lang === "en" ? "4. PRODUCTION" : "4. PRODUCTION"}
                         </div>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                        <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
                           {(selectedEffectiveProductionTonnes ?? production).toLocaleString()} t/an
                         </div>
-                        <div style={{ fontSize: 10.5, color: "#64748b", marginTop: 1 }}>
+                        <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
                           {lang === "en" ? "Target" : "Cible"} : {formatProductLabel(targetProduct)}
                         </div>
                       </div>
@@ -1796,7 +1791,6 @@ export function App() {
 
             {activeTab === "comparator" && (
               <div>
-                {/* Barre d'actions du comparateur multi-scénarios */}
                 <div
                   style={{
                     display: "flex",
@@ -1878,7 +1872,6 @@ export function App() {
                   </button>
                 </div>
 
-                {/* Cartes de configuration par scénario */}
                 <div className="scenarios-cards-grid">
                   {activeScenarios.map((sc, idx) => (
                     <div
@@ -2029,7 +2022,6 @@ export function App() {
                   ))}
                 </div>
 
-                {/* Tableau comparatif côte à côte sur Coût, CO2, Eau, Fiabilité, Production */}
                 <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: 12 }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, background: "#fff" }}>
                     <thead>
