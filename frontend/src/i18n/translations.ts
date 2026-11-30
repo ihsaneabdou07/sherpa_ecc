@@ -99,6 +99,10 @@ export const translations = {
       "Green hydrogen": "Green hydrogen",
       "e-Diesel": "e-Diesel",
       "e-Methane": "e-Methane",
+      "e-DME": "e-DME",
+      "e-Kerosene": "e-Kérosène",
+      "e-Gasoline": "e-Essence",
+      "e-Ammonia": "e-Ammoniac",
     } as Record<string, string>,
 
     // Morocco Map

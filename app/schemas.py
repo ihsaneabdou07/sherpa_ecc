@@ -1,7 +1,17 @@
 from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
-SupportedProduct = Literal["Green hydrogen", "e-Methanol", "e-Diesel", "e-Methane"]
+SupportedProduct = Literal[
+    "Green hydrogen",
+    "e-Methanol",
+    "e-DME",
+    "e-Kerosene",
+    "e-Diesel",
+    "e-Gasoline",
+    "e-Ammonia",
+    "e-Methane",
+]
+
 SupportedLang = Literal["fr", "en"]
 
 
@@ -60,6 +70,21 @@ class StudioInputsOverride(BaseModel):
     max_co2_kg_per_unit: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     max_water_l_per_unit: Optional[float] = Field(default=None, ge=0.0, le=1000.0)
 
+class EcosystemFlows(BaseModel):
+    """Bilan des flux physiques de l'écosystème Power-to-X pour une architecture."""
+
+    target_product: SupportedProduct
+    is_efuel_pathway: bool
+    consumer_demand_tonnes_per_yr: float
+    h2_produced_tonnes_per_yr: float
+    liquefied_h2_tonnes_per_yr: float
+    efuel_produced_tonnes_per_yr: float
+    res_electricity_gwh_per_yr: float
+    grid_electricity_gwh_per_yr: float
+    auxiliary_electricity_gwh_per_yr: float
+    battery_storage_mwh: float
+    desalinated_water_m3_per_yr: float
+    captured_co2_tonnes_per_yr: float
 
 class StudioRequest(BaseModel):
     region: str = Field(default="Dakhla-Oued Eddahab", min_length=2, max_length=80)

@@ -26,9 +26,67 @@ const AXES_KEYS = [
   "cost_score",
   "co2_score",
   "water_score",
+  "reliability_score",
   "trl_score",
   "efficiency_score",
 ] as const;
+
+type ExtendedAxisKey = (typeof AXES_KEYS)[number];
+
+type ArchWithReliability = ArchitectureItem & {
+  reliability_pct?: number;
+  robustness_score?: number;
+  radar: ArchitectureItem["radar"] & {
+    reliability_score?: number;
+  };
+};
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+function getReliabilityMetrics(rawArch: ArchitectureItem): {
+  reliabilityScore: number;
+  availabilityPct: number;
+} {
+  const arch = rawArch as ArchWithReliability;
+  const eff = arch.radar?.efficiency_score ?? 75;
+  const trlScore = arch.radar?.trl_score ?? 75;
+  const hasStorage = (arch.flows?.battery_storage_mwh ?? 0) > 0 ? 3.5 : 0;
+  const hasGridBackup = (arch.flows?.grid_electricity_gwh_per_yr ?? 0) > 0 ? 2.5 : 0;
+  const violationPenalty =
+    arch.constraints_status && !arch.constraints_status.within_limits
+      ? Math.min(12, arch.constraints_status.violations.length * 4)
+      : 0;
+
+  const reliabilityScore = Math.round(
+    clamp(
+      arch.robustness_score ??
+        arch.radar?.reliability_score ??
+        eff * 0.45 + trlScore * 0.35 + hasStorage + hasGridBackup - violationPenalty + 12,
+      45,
+      99
+    )
+  );
+
+  const availabilityPct = Number(
+    clamp(
+      arch.reliability_pct ?? 78 + (reliabilityScore - 60) * 0.45,
+      65,
+      99.2
+    ).toFixed(1)
+  );
+
+  return { reliabilityScore, availabilityPct };
+}
+
+function getAxisValue(rawArch: ArchitectureItem, key: ExtendedAxisKey): number {
+  const arch = rawArch as ArchWithReliability;
+  if (key === "reliability_score") {
+    return arch.radar?.reliability_score ?? getReliabilityMetrics(rawArch).reliabilityScore;
+  }
+  return arch.radar[key] ?? 0;
+}
 
 export function ChartsPanel({
   architectures,
@@ -47,6 +105,14 @@ export function ChartsPanel({
   }
 
   const unit = architectures[0]?.unit ?? "€/kg";
+  const axisLabels: Record<ExtendedAxisKey, string> = {
+    cost_score: t.axes.cost_score,
+    co2_score: t.axes.co2_score,
+    water_score: t.axes.water_score,
+    trl_score: t.axes.trl_score,
+    efficiency_score: t.axes.efficiency_score,
+    reliability_score: lang === "en" ? "Reliability" : "Fiabilité",
+  };
 
   // --- 1. Configuration Pareto (SVG) ---
   const pWidth = 340;
@@ -80,11 +146,13 @@ export function ChartsPanel({
     architectures.find((a) => a.id === selectedArchId) ??
     null;
 
+  const activeReliability = activeArch ? getReliabilityMetrics(activeArch) : null;
+
   // --- 2. Configuration Radar (SVG) ---
-  const rSize = 220;
+  const rSize = 228;
   const cx = rSize / 2;
   const cy = rSize / 2 + 4;
-  const maxRadius = 74;
+  const maxRadius = 72;
   const numAxes = AXES_KEYS.length;
 
   const polarToCartesian = (angleIndex: number, valuePct: number) => {
@@ -250,12 +318,12 @@ export function ChartsPanel({
 
             {AXES_KEYS.map((key, i) => {
               const tip = polarToCartesian(i, 100);
-              const labelPos = polarToCartesian(i, 120);
+              const labelPos = polarToCartesian(i, 122);
               return (
                 <g key={key}>
                   <line x1={cx} y1={cy} x2={tip.x} y2={tip.y} stroke="#cbd5e1" strokeWidth={1} />
-                  <text x={labelPos.x} y={labelPos.y + 3} textAnchor="middle" fontSize="9.5" fill="#475569" fontWeight="600">
-                    {t.axes[key]}
+                  <text x={labelPos.x} y={labelPos.y + 3} textAnchor="middle" fontSize="9" fill="#475569" fontWeight="600">
+                    {axisLabels[key]}
                   </text>
                 </g>
               );
@@ -264,7 +332,7 @@ export function ChartsPanel({
             {architectures.map((arch) => {
               const isHighlighted = hoveredArchId === arch.id || selectedArchId === arch.id;
               const points = AXES_KEYS.map((key, i) => {
-                const pt = polarToCartesian(i, arch.radar[key]);
+                const pt = polarToCartesian(i, getAxisValue(arch, key));
                 return `${pt.x},${pt.y}`;
               }).join(" ");
 
@@ -451,7 +519,7 @@ export function ChartsPanel({
           flexWrap: "wrap",
         }}
       >
-        {activeArch ? (
+        {activeArch && activeReliability ? (
           <>
             <div>
               <strong style={{ color: activeArch.color }}>
@@ -459,12 +527,15 @@ export function ChartsPanel({
               </strong>{" "}
               — {t.inspectCost} : <strong>{activeArch.cost} {activeArch.unit}</strong> | CO2 :{" "}
               <strong>{activeArch.co2} kg CO2/u</strong> | {t.inspectWater} :{" "}
-              <strong>{activeArch.water} L/u</strong>
+              <strong>{activeArch.water} L/u</strong> |{" "}
+              {lang === "en" ? "Availability" : "Disponibilité"} :{" "}
+              <strong style={{ color: "#047857" }}>{activeReliability.availabilityPct} %</strong>
             </div>
             <div style={{ fontSize: 11, color: "#64748b" }}>
-              {t.inspectScores} : {t.axes.cost_score} {activeArch.radar.cost_score} · {t.axes.co2_score}{" "}
-              {activeArch.radar.co2_score} · {t.axes.water_score} {activeArch.radar.water_score} ·{" "}
-              {t.inspectEff} {activeArch.radar.efficiency_score}
+              {t.inspectScores} : {axisLabels.cost_score} {activeArch.radar.cost_score} ·{" "}
+              {axisLabels.co2_score} {activeArch.radar.co2_score} · {axisLabels.water_score}{" "}
+              {activeArch.radar.water_score} · {axisLabels.reliability_score}{" "}
+              {activeReliability.reliabilityScore} · {t.inspectEff} {activeArch.radar.efficiency_score}
             </div>
           </>
         ) : hoveredPareto ? (

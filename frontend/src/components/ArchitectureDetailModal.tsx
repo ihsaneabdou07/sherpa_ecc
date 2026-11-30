@@ -1,4 +1,15 @@
+import { useEffect, useState } from "react";
 import type { Lang } from "../i18n/translations";
+
+export interface ArchitectureAssumptions {
+  pvgis_site?: string | null;
+  wind_gwa_available?: boolean;
+  exchange_rate_mad_per_eur?: number | null;
+  wacc_default?: number | null;
+  lifetime_years?: number | null;
+  opex_pct_per_year?: number | null;
+  [key: string]: unknown;
+}
 
 export interface DetailedArchitecture {
   id: string;
@@ -26,6 +37,8 @@ export interface DetailedArchitecture {
     electrolyzer_efficiency_pct: number;
     specific_energy_kwh_per_kg: number;
     capex_eur_per_kw: number;
+    opex_pct_per_year?: number;
+    lifetime_years?: number;
     flexibility_index: number;
     water_energy_intensity_kwh_m3: number;
   };
@@ -41,6 +54,7 @@ export interface DetailedArchitecture {
     within_limits: boolean;
     violations: string[];
   };
+  assumptions?: ArchitectureAssumptions;
 }
 
 interface Props {
@@ -153,6 +167,15 @@ const ARCH_EXPLANATIONS: Record<
   },
 };
 
+const SHERPA_SOURCES = [
+  "PVGIS 2005–2023 (Dakhla, Laâyoune, Safi)",
+  "Global Wind Atlas (GWA)",
+  "LCOH Maroc & Base rassemblée",
+  "BDD_Stockage_v3",
+  "BDD_Dessalement_v6",
+  "SHERPA_Data_efuels_v2",
+];
+
 export function ArchitectureDetailModal({
   architecture,
   allArchitectures,
@@ -165,8 +188,9 @@ export function ArchitectureDetailModal({
 }: Props) {
   const isEn = lang === "en";
   const info = (ARCH_EXPLANATIONS[architecture.rank] ?? ARCH_EXPLANATIONS[1])[lang];
+  const assumptions = architecture.assumptions ?? {};
 
-  const bd = architecture.breakdown ?? {
+  const baseBreakdown = architecture.breakdown ?? {
     capex_cost: Number((architecture.cost * 0.42).toFixed(3)),
     electricity_cost: Number((architecture.cost * 0.53).toFixed(3)),
     water_cost: Number((architecture.cost * 0.05).toFixed(3)),
@@ -175,9 +199,28 @@ export function ArchitectureDetailModal({
     electrolyzer_efficiency_pct: 68.5,
     specific_energy_kwh_per_kg: 48.7,
     capex_eur_per_kw: 850,
+    opex_pct_per_year: 3.0,
+    lifetime_years: 20,
     flexibility_index: 62.0,
     water_energy_intensity_kwh_m3: 3.9,
   };
+
+  const baseCapexEurPerKw = baseBreakdown.capex_eur_per_kw;
+  const baseOpexPct = baseBreakdown.opex_pct_per_year ?? assumptions.opex_pct_per_year ?? 3.0;
+  const baseEfficiencyPct = baseBreakdown.electrolyzer_efficiency_pct;
+  const baseLifetimeYears = baseBreakdown.lifetime_years ?? assumptions.lifetime_years ?? 20;
+
+  const [capexEurPerKw, setCapexEurPerKw] = useState<number>(baseCapexEurPerKw);
+  const [opexPctPerYear, setOpexPctPerYear] = useState<number>(baseOpexPct);
+  const [efficiencyPct, setEfficiencyPct] = useState<number>(baseEfficiencyPct);
+  const [lifetimeYears, setLifetimeYears] = useState<number>(baseLifetimeYears);
+
+  useEffect(() => {
+    setCapexEurPerKw(baseCapexEurPerKw);
+    setOpexPctPerYear(baseOpexPct);
+    setEfficiencyPct(baseEfficiencyPct);
+    setLifetimeYears(baseLifetimeYears);
+  }, [architecture.id, baseCapexEurPerKw, baseOpexPct, baseEfficiencyPct, baseLifetimeYears]);
 
   const dp = architecture.design_params ?? {
     ely_res_ratio: 0.75,
@@ -188,25 +231,70 @@ export function ArchitectureDetailModal({
     desalination_share_pct: 85,
   };
 
+  // Ajustement technico-économique réactif (CAPEX, OPEX, rendement, durée de vie)
+  const safeLifetime = Math.max(5, lifetimeYears);
+  const safeEfficiency = Math.max(25, Math.min(95, efficiencyPct));
+  const capexRatio = capexEurPerKw / Math.max(100, baseCapexEurPerKw);
+  const lifeFactor = (20 / safeLifetime) * ((1 + opexPctPerYear / 100) / (1 + baseOpexPct / 100));
+  const effFactor = Math.max(100, baseEfficiencyPct) / safeEfficiency;
+
+  const capexPart = Number(
+    (baseBreakdown.capex_cost * 0.72 * capexRatio * (20 / safeLifetime)).toFixed(3)
+  );
+  const opexPart = Number(
+    (baseBreakdown.capex_cost * 0.28 * capexRatio * (opexPctPerYear / Math.max(0.5, baseOpexPct))).toFixed(3)
+  );
+  const elecPart = Number((baseBreakdown.electricity_cost * effFactor).toFixed(3));
+  const waterPart = Number(baseBreakdown.water_cost.toFixed(3));
+  const carbonPart = Number((baseBreakdown.carbon_cost * effFactor).toFixed(3));
+
+  const adjustedUnitCost = Number(
+    (
+      capexPart +
+      opexPart +
+      elecPart +
+      waterPart +
+      carbonPart +
+      (architecture.cost -
+        (baseBreakdown.capex_cost +
+          baseBreakdown.electricity_cost +
+          baseBreakdown.water_cost +
+          baseBreakdown.carbon_cost)) *
+        lifeFactor
+    ).toFixed(3)
+  );
+
+  const totalCapexMillionEur = Number(
+    ((dp.electrolyzer_capacity_mw * 1000 * capexEurPerKw) / 1e6).toFixed(2)
+  );
+  const annualOpexMillionEur = Number(
+    ((totalCapexMillionEur * opexPctPerYear) / 100).toFixed(2)
+  );
+
   const costParts = [
     {
-      label: isEn ? "Electrolyzer CAPEX & OPEX" : "CAPEX & OPEX Électrolyseur",
-      value: bd.capex_cost,
+      label: isEn ? "CAPEX (Amortized)" : "CAPEX (Amorti)",
+      value: capexPart,
       color: "#0f172a",
     },
     {
+      label: isEn ? "OPEX (O&M)" : "OPEX (Exploitation & Maint.)",
+      value: opexPart,
+      color: "#475569",
+    },
+    {
       label: isEn ? "Renewable Electricity" : "Électricité Renouvelable",
-      value: bd.electricity_cost,
+      value: elecPart,
       color: "#059669",
     },
     {
       label: isEn ? "Water & Desalination" : "Eau & Dessalement",
-      value: bd.water_cost,
+      value: waterPart,
       color: "#0284c7",
     },
     {
       label: isEn ? "Carbon Cost" : "Coût Carbone",
-      value: bd.carbon_cost,
+      value: carbonPart,
       color: "#7c3aed",
     },
   ].filter((p) => p.value > 0 || p.color !== "#7c3aed");
@@ -216,7 +304,6 @@ export function ArchitectureDetailModal({
     0.001
   );
 
-  // Coordonnées pour le graphique Radar comparatif (Architecture active vs Moyenne)
   const radarAxes = [
     { key: "cost_score" as const, label: isEn ? "Cost" : "Coût" },
     { key: "co2_score" as const, label: "CO2" },
@@ -330,7 +417,6 @@ export function ArchitectureDetailModal({
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {/* Sélecteur rapide entre les 3 architectures */}
             <div style={{ display: "inline-flex", gap: 4, background: "#e2e8f0", padding: 3, borderRadius: 999 }}>
               {allArchitectures.map((a) => (
                 <button
@@ -375,7 +461,7 @@ export function ArchitectureDetailModal({
 
         {/* Corps détaillé */}
         <div style={{ padding: 20, display: "flex", flexDirection: "column", gap: 18 }}>
-          {/* Bandeau KPI & Dimensionnement */}
+          {/* Bandeau KPI Technico-Économique */}
           <div
             style={{
               display: "grid",
@@ -386,16 +472,30 @@ export function ArchitectureDetailModal({
             <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 12 }}>
               <div style={{ fontSize: 11, color: "#64748b" }}>{isEn ? "Unit Cost" : "Coût unitaire"}</div>
               <div style={{ fontSize: 18, fontWeight: 800, color: architecture.color }}>
-                {architecture.cost} {architecture.unit}
+                {adjustedUnitCost} {architecture.unit}
               </div>
-              <div style={{ fontSize: 11, color: "#475569" }}>CAPEX: {bd.capex_eur_per_kw} €/kW</div>
+              <div style={{ fontSize: 11, color: "#475569" }}>
+                CAPEX: {capexEurPerKw} €/kW ({totalCapexMillionEur} M€)
+              </div>
             </div>
 
             <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 12 }}>
-              <div style={{ fontSize: 11, color: "#64748b" }}>{isEn ? "Carbon Intensity" : "Intensité Carbone"}</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a" }}>{architecture.co2} kg CO2/u</div>
+              <div style={{ fontSize: 11, color: "#64748b" }}>OPEX {isEn ? "Annual" : "Annuel"}</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a" }}>
+                {opexPctPerYear.toFixed(1)} % / {isEn ? "yr" : "an"}
+              </div>
               <div style={{ fontSize: 11, color: "#475569" }}>
-                {Math.round(architecture.co2 * production).toLocaleString()} t CO2/{isEn ? "yr" : "an"}
+                ~{annualOpexMillionEur} M€ / {isEn ? "yr" : "an"} • {architecture.co2} kg CO2/u
+              </div>
+            </div>
+
+            <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 12 }}>
+              <div style={{ fontSize: 11, color: "#64748b" }}>{isEn ? "Efficiency & Lifetime" : "Rendement & Durée de vie"}</div>
+              <div style={{ fontSize: 18, fontWeight: 800, color: "#047857" }}>
+                {efficiencyPct.toFixed(1)} % • {lifetimeYears} {isEn ? "yrs" : "ans"}
+              </div>
+              <div style={{ fontSize: 11, color: "#475569" }}>
+                {baseBreakdown.flh_h2_hours} h FLH • {dp.storage_duration_hours} h {isEn ? "storage" : "stockage"}
               </div>
             </div>
 
@@ -405,17 +505,108 @@ export function ArchitectureDetailModal({
                 {dp.electrolyzer_capacity_mw} / {dp.res_capacity_mw} MW
               </div>
               <div style={{ fontSize: 11, color: "#475569" }}>
-                Ratio {dp.ely_res_ratio} • {bd.flh_h2_hours} h FLH
+                Ratio {dp.ely_res_ratio} • {isEn ? "Flexibility" : "Flexibilité"}: {baseBreakdown.flexibility_index}/100
               </div>
             </div>
+          </div>
 
-            <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 10, padding: 12 }}>
-              <div style={{ fontSize: 11, color: "#64748b" }}>{isEn ? "Storage & Efficiency" : "Stockage & Rendement"}</div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: "#0f172a" }}>
-                {dp.storage_duration_hours} h • {bd.electrolyzer_efficiency_pct}%
+          {/* Paramètres technico-économiques ajustables (CAPEX, OPEX, Rendement, Durée de vie) */}
+          <div
+            style={{
+              border: "1px solid #cbd5e1",
+              borderRadius: 12,
+              padding: 14,
+              background: "#f8fafc",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <strong style={{ fontSize: 13, color: "#0f172a" }}>
+                ⚙️{" "}
+                {isEn
+                  ? "Techno-Economic Parameters (CAPEX, OPEX, Efficiency, Lifetime)"
+                  : "Paramètres technico-économiques (CAPEX, OPEX, Rendement, Durée de vie)"}
+              </strong>
+              <button
+                type="button"
+                onClick={() => {
+                  setCapexEurPerKw(baseCapexEurPerKw);
+                  setOpexPctPerYear(baseOpexPct);
+                  setEfficiencyPct(baseEfficiencyPct);
+                  setLifetimeYears(baseLifetimeYears);
+                }}
+                style={{
+                  background: "#ffffff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 6,
+                  padding: "3px 8px",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: "#334155",
+                  cursor: "pointer",
+                }}
+              >
+                {isEn ? "Reset defaults" : "Réinitialiser"}
+              </button>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", display: "block", marginBottom: 4 }}>
+                  CAPEX (€/kW)
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  step={25}
+                  value={capexEurPerKw}
+                  onChange={(e) => setCapexEurPerKw(Math.max(100, Number(e.target.value) || 100))}
+                  style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 7, border: "1px solid #cbd5e1", fontSize: 12.5 }}
+                />
               </div>
-              <div style={{ fontSize: 11, color: "#475569" }}>
-                {isEn ? "Flexibility" : "Flexibilité"}: {bd.flexibility_index}/100
+
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", display: "block", marginBottom: 4 }}>
+                  OPEX (%/an {isEn ? "of CAPEX" : "du CAPEX"})
+                </label>
+                <input
+                  type="number"
+                  min={0.5}
+                  max={25}
+                  step={0.5}
+                  value={opexPctPerYear}
+                  onChange={(e) => setOpexPctPerYear(Math.max(0.5, Number(e.target.value) || 0.5))}
+                  style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 7, border: "1px solid #cbd5e1", fontSize: 12.5 }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", display: "block", marginBottom: 4 }}>
+                  {isEn ? "Efficiency (%)" : "Rendement (%)"}
+                </label>
+                <input
+                  type="number"
+                  min={25}
+                  max={95}
+                  step={0.5}
+                  value={efficiencyPct}
+                  onChange={(e) => setEfficiencyPct(Math.max(25, Math.min(95, Number(e.target.value) || 25)))}
+                  style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 7, border: "1px solid #cbd5e1", fontSize: 12.5 }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: 11.5, fontWeight: 600, color: "#475569", display: "block", marginBottom: 4 }}>
+                  {isEn ? "Lifetime (years)" : "Durée de vie (ans)"}
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={40}
+                  step={1}
+                  value={lifetimeYears}
+                  onChange={(e) => setLifetimeYears(Math.max(5, Math.min(40, Number(e.target.value) || 5)))}
+                  style={{ width: "100%", boxSizing: "border-box", padding: "6px 8px", borderRadius: 7, border: "1px solid #cbd5e1", fontSize: 12.5 }}
+                />
               </div>
             </div>
           </div>
@@ -428,18 +619,16 @@ export function ArchitectureDetailModal({
               gap: 16,
             }}
           >
-            {/* Graphe 1 : Décomposition du coût unitaire */}
             <div style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 14, background: "#ffffff" }}>
               <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>
                 📊 {isEn ? `Unit Cost Breakdown (${architecture.unit})` : `Décomposition du Coût Unitaire (${architecture.unit})`}
               </div>
               <div style={{ fontSize: 11.5, color: "#64748b", marginBottom: 12 }}>
                 {isEn
-                  ? "Contribution of CAPEX, renewable electricity, water and carbon"
-                  : "Part respective du CAPEX, de l'électricité EnR, de l'eau et du carbone"}
+                  ? "Contribution of CAPEX, OPEX, renewable electricity, water and carbon"
+                  : "Part respective du CAPEX, de l'OPEX, de l'électricité EnR, de l'eau et du carbone"}
               </div>
 
-              {/* Barre empilée horizontale */}
               <div
                 style={{
                   display: "flex",
@@ -466,7 +655,6 @@ export function ArchitectureDetailModal({
                 })}
               </div>
 
-              {/* Détail ligne par ligne */}
               <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                 {costParts.map((part) => {
                   const pct = (part.value / totalCostSum) * 100;
@@ -499,7 +687,6 @@ export function ArchitectureDetailModal({
               </div>
             </div>
 
-            {/* Graphe 2 : Radar Multicritère vs Moyenne */}
             <div style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 14, background: "#ffffff" }}>
               <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>
                 🕸️ {isEn ? "Multicriteria Performance Profile (/100)" : "Profil Multicritère vs Moyenne (/100)"}
@@ -548,7 +735,6 @@ export function ArchitectureDetailModal({
                     );
                   })}
 
-                  {/* Polygone moyenne */}
                   <polygon
                     points={buildRadarPoints(avgScores)}
                     fill="rgba(148, 163, 184, 0.20)"
@@ -557,7 +743,6 @@ export function ArchitectureDetailModal({
                     strokeWidth={1.5}
                   />
 
-                  {/* Polygone architecture sélectionnée */}
                   <polygon
                     points={buildRadarPoints(architecture.radar)}
                     fill={`${architecture.color}33`}
@@ -579,7 +764,7 @@ export function ArchitectureDetailModal({
                     <div>{isEn ? "Cost score" : "Score Coût"} : <strong>{architecture.radar.cost_score}</strong></div>
                     <div>{isEn ? "CO2 score" : "Score CO2"} : <strong>{architecture.radar.co2_score}</strong></div>
                     <div>{isEn ? "Water score" : "Score Eau"} : <strong>{architecture.radar.water_score}</strong></div>
-                    <div>{isEn ? "Efficiency" : "Rendement"} : <strong>{architecture.radar.efficiency_score}</strong></div>
+                    <div>{isEn ? "Efficiency" : "Rendement"} : <strong>{efficiencyPct.toFixed(1)}%</strong></div>
                   </div>
                 </div>
               </div>
@@ -613,6 +798,70 @@ export function ArchitectureDetailModal({
                   ))}
                 </ul>
               </div>
+            </div>
+          </div>
+
+          {/* Section 3 : Provenance & Hypothèses SHERPA */}
+          <div
+            style={{
+              border: "1px solid #cbd5e1",
+              borderRadius: 12,
+              padding: 14,
+              background: "#f1f5f9",
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <strong style={{ fontSize: 12.5, color: "#0f172a" }}>
+                📚 {isEn ? "SHERPA Data Provenance & Scenario Assumptions" : "Provenance des données SHERPA & hypothèses"}
+              </strong>
+              <span style={{ fontSize: 11, color: "#475569", fontWeight: 600 }}>
+                sherpa_master_db.json
+              </span>
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {SHERPA_SOURCES.map((src) => (
+                <span
+                  key={src}
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    background: "#ffffff",
+                    color: "#1e293b",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 999,
+                    padding: "2px 9px",
+                  }}
+                >
+                  {src}
+                </span>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 11.5, color: "#334155", display: "flex", flexWrap: "wrap", gap: 14 }}>
+              {assumptions.pvgis_site && (
+                <span>
+                  {isEn ? "PVGIS site:" : "Site PVGIS :"} <strong>{String(assumptions.pvgis_site)}</strong>
+                </span>
+              )}
+              {typeof assumptions.wind_gwa_available === "boolean" && (
+                <span>
+                  GWA : <strong>{assumptions.wind_gwa_available ? (isEn ? "Available" : "Disponible") : "—"}</strong>
+                </span>
+              )}
+              {assumptions.wacc_default != null && (
+                <span>
+                  WACC : <strong>{(Number(assumptions.wacc_default) * 100).toFixed(1)}%</strong>
+                </span>
+              )}
+              {assumptions.exchange_rate_mad_per_eur != null && (
+                <span>
+                  MAD/EUR : <strong>{String(assumptions.exchange_rate_mad_per_eur)}</strong>
+                </span>
+              )}
             </div>
           </div>
         </div>

@@ -1,4 +1,10 @@
 from typing import List, Optional
+
+from app.data_loader import (
+    get_desalination_sec_kwh_m3,
+    get_efuels_product_data,
+    get_sector_benchmarks,
+)
 from ..catalog import PRODUCT_FACTORS, resolve_location
 from ..schemas import StudioInputsOverride
 from .simulator import run_scenario_simulation
@@ -35,6 +41,8 @@ def _evaluate_constraints(
 
 def _build_sim_payload(
     scenario_name: str,
+    region: str,
+    city: Optional[str],
     ratio: float,
     cap_mw: float,
     lcoe: float,
@@ -47,6 +55,8 @@ def _build_sim_payload(
 ) -> dict:
     return {
         "scenario_name": scenario_name,
+        "region": region,
+        "city": city,
         "ely_res_ratio": ratio,
         "electrolyzer_capacity_mw": cap_mw,
         "local_lcoe_eur_per_kwh": lcoe,
@@ -90,6 +100,9 @@ def compute_recommendations(
         raise ValueError(f"Produit cible non supporté : '{target_product}'")
 
     prod = PRODUCT_FACTORS[target_product]
+    efuel_db_row = get_efuels_product_data(target_product)
+    benchmarks = get_sector_benchmarks()
+
     cap_mw = max(20.0, min(1500.0, annual_production_tonnes / 1000.0))
 
     effective_lcoe = (
@@ -135,6 +148,8 @@ def compute_recommendations(
         sim = run_scenario_simulation(
             _build_sim_payload(
                 scenario_name=label,
+                region=loc["region"],
+                city=loc["city"],
                 ratio=ratio,
                 cap_mw=cap_mw,
                 lcoe=effective_lcoe,
@@ -208,6 +223,19 @@ def compute_recommendations(
                     "desalination_share_pct": round(effective_desal * 100),
                 },
                 "assumptions": sim["assumptions_used"],
+                "flows": _compute_ecosystem_flows(
+                    target_product=target_product,
+                    annual_production_tonnes=annual_production_tonnes,
+                    cap_mw=cap_mw,
+                    ratio=ratio,
+                    storage_h=storage_h,
+                    effective_flh=effective_flh,
+                    effective_desal=effective_desal,
+                    water_val=water_val,
+                    co2_val=co2_val,
+                    eff_ely=eff_ely,
+                    efuel_db_row=efuel_db_row,
+                ),
             }
         )
 
@@ -248,6 +276,8 @@ def compute_recommendations(
             sim_s = run_scenario_simulation(
                 _build_sim_payload(
                     scenario_name=label,
+                    region=loc["region"],
+                    city=loc["city"],
                     ratio=ratio,
                     cap_mw=cap_mw,
                     lcoe=effective_lcoe,
@@ -277,6 +307,7 @@ def compute_recommendations(
         "architectures": architectures,
         "pareto_others": pareto_others,
         "sensitivity_curve": sensitivity_curve,
+        "data_benchmarks": benchmarks,
     }
 
 
@@ -311,4 +342,82 @@ def build_fallback_resultats(architectures: List[dict], annual_tonnes: float) ->
         "lowest_cost": entries[1],
         "lowest_co2": entries[2],
         "toutes_architectures": entries,
+    }
+
+
+def _compute_ecosystem_flows(
+    target_product: str,
+    annual_production_tonnes: float,
+    cap_mw: float,
+    ratio: float,
+    storage_h: float,
+    effective_flh: float,
+    effective_desal: float,
+    water_val: float,
+    co2_val: float,
+    eff_ely: float,
+    efuel_db_row: Optional[dict] = None,
+) -> dict:
+    is_efuel = target_product != "Green hydrogen"
+
+    default_h2_ratio = {
+        "Green hydrogen": 1.0,
+        "e-Methanol": 0.19,
+        "e-Methane": 0.50,
+        "e-Diesel": 0.14,
+    }.get(target_product, 0.20)
+
+    h2_per_product_t = default_h2_ratio
+    if efuel_db_row and isinstance(efuel_db_row, dict):
+        for k, v in efuel_db_row.items():
+            if ("h2" in str(k).lower() or "hydrogène" in str(k).lower()) and isinstance(v, (int, float)):
+                if 0.05 <= float(v) <= 1.2:
+                    h2_per_product_t = float(v)
+                    break
+
+    h2_tonnes = (
+        annual_production_tonnes
+        if target_product == "Green hydrogen"
+        else annual_production_tonnes * h2_per_product_t
+    )
+    liquefied_h2_tonnes = round(h2_tonnes, 1) if target_product == "Green hydrogen" else 0.0
+    efuel_tonnes = round(annual_production_tonnes, 1) if is_efuel else 0.0
+
+    specific_kwh_per_kg = 52.0 / max(0.35, eff_ely)
+    total_ely_gwh = (h2_tonnes * 1000.0 * specific_kwh_per_kg) / 1_000_000.0
+    res_share = min(1.0, max(0.2, ratio))
+    res_gwh = round(total_ely_gwh * res_share, 2)
+    grid_gwh = round(max(0.0, total_ely_gwh - res_gwh), 2)
+
+    battery_mwh = round(min(cap_mw, cap_mw / max(0.2, ratio)) * 0.25 * storage_h, 1)
+
+    total_water_m3 = (annual_production_tonnes * 1000.0 * water_val) / 1000.0
+    desal_water_m3 = round(total_water_m3 * effective_desal, 1)
+
+    desal_sec = get_desalination_sec_kwh_m3()
+    desal_elec_gwh = (desal_water_m3 * desal_sec) / 1_000_000.0
+    base_aux_gwh = (
+        (h2_tonnes * 8.0 / 1_000.0) if not is_efuel else (efuel_tonnes * 1.4 / 1_000.0)
+    )
+    aux_gwh = round(base_aux_gwh + desal_elec_gwh, 2)
+
+    captured_co2_t = (
+        round(efuel_tonnes * max(1.0, co2_val if co2_val > 0 else 1.4), 1)
+        if is_efuel
+        else 0.0
+    )
+
+    return {
+        "target_product": target_product,
+        "is_efuel_pathway": is_efuel,
+        "consumer_demand_tonnes_per_yr": round(annual_production_tonnes, 1),
+        "h2_produced_tonnes_per_yr": round(h2_tonnes, 1),
+        "liquefied_h2_tonnes_per_yr": liquefied_h2_tonnes,
+        "efuel_produced_tonnes_per_yr": efuel_tonnes,
+        "res_electricity_gwh_per_yr": res_gwh,
+        "grid_electricity_gwh_per_yr": grid_gwh,
+        "auxiliary_electricity_gwh_per_yr": aux_gwh,
+        "battery_storage_mwh": battery_mwh,
+        "desalinated_water_m3_per_yr": desal_water_m3,
+        "captured_co2_tonnes_per_yr": captured_co2_t,
     }

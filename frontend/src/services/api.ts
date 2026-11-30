@@ -1,6 +1,8 @@
 import type { ExplainResponse, ScenarioInput, ScenarioOutput } from "../types/scenario";
 
-const API_BASE_URL = "http://127.0.0.1:8000";
+const API_BASE_URL =
+  (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, "") ||
+  "http://127.0.0.1:8000";
 
 export async function simulateScenario(payload: ScenarioInput): Promise<ScenarioOutput> {
   const response = await fetch(`${API_BASE_URL}/scenarios/simulate`, {
