@@ -777,11 +777,11 @@ export function App() {
       <style>{`
         .studio-grid {
           display: grid;
-          grid-template-columns: 275px minmax(0, 1.5fr) 360px;
-          gap: 14px;
+          grid-template-columns: 280px minmax(0, 1.5fr) 360px;
+          gap: 22px;
           width: 100%;
           box-sizing: border-box;
-          padding: 12px 16px;
+          padding: 18px 22px;
           align-items: start;
         }
         .studio-grid.studio-grid--full {
@@ -790,6 +790,10 @@ export function App() {
         .studio-col {
           min-width: 0;
           width: 100%;
+          background: #ffffff;
+          border: 1px solid #cbd5e1;
+          border-radius: 16px;
+          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
         }
         .arch-cards-grid {
           display: grid;
@@ -815,7 +819,8 @@ export function App() {
         }
         @media (max-width: 1180px) {
           .studio-grid:not(.studio-grid--full) {
-            grid-template-columns: 270px minmax(0, 1fr);
+            grid-template-columns: 275px minmax(0, 1fr);
+            gap: 18px;
           }
           .studio-assistant {
             grid-column: 1 / -1;
@@ -825,7 +830,8 @@ export function App() {
           .studio-grid,
           .studio-grid.studio-grid--full {
             grid-template-columns: minmax(0, 1fr);
-            padding: 10px;
+            padding: 12px;
+            gap: 16px;
           }
           .four-axes-grid {
             grid-template-columns: minmax(0, 1fr);
@@ -841,7 +847,7 @@ export function App() {
         style={{
           background: "#fff",
           borderBottom: "1px solid #e2e8f0",
-          padding: "10px 20px",
+          padding: "10px 22px",
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
@@ -964,11 +970,11 @@ export function App() {
         </div>
       </header>
 
-      {/* Grille responsive */}
+      {/* Grille responsive à 3 colonnes séparées */}
       <div className={`studio-grid ${isFullWidthMain ? "studio-grid--full" : ""}`}>
         {/* Colonne 1 : Projet & Paramètres */}
         {!isFullWidthMain && (
-          <aside className="studio-col" style={{ background: "#fff", borderRadius: 14, border: "1px solid #e2e8f0", padding: 16 }}>
+          <aside className="studio-col" style={{ padding: 16 }}>
             <h3 style={{ margin: "0 0 14px", fontSize: 15 }}>🎯 {t.yourProject}</h3>
 
             <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 8 }}>🗺️ {t.targetRegion}</div>
@@ -1243,7 +1249,7 @@ export function App() {
 
         {/* Colonne centrale */}
         <main className="studio-col">
-          <div style={{ background: "#fff", borderRadius: 14, border: "1px solid #e2e8f0", padding: isFullWidthMain ? 20 : 16 }}>
+          <div style={{ padding: isFullWidthMain ? 20 : 16 }}>
             <div
               style={{
                 display: "flex",
@@ -2129,9 +2135,6 @@ export function App() {
           <aside
             className="studio-col studio-assistant"
             style={{
-              background: "#fff",
-              borderRadius: 14,
-              border: "1px solid #e2e8f0",
               padding: 16,
               display: "flex",
               flexDirection: "column",
