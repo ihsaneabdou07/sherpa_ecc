@@ -1335,8 +1335,9 @@ export function App() {
               aria-label={lang === "en" ? "Studio views" : "Vues du studio"}
               style={{
                 display: "flex",
-                gap: 8,
-                padding: 4,
+                flexWrap: "wrap",
+                gap: 10,
+                padding: 5,
                 borderRadius: 10,
                 background: "#f1f5f9",
                 border: "1px solid #e2e8f0",
@@ -1349,11 +1350,15 @@ export function App() {
                 aria-selected={activeTab === "architectures"}
                 onClick={() => setActiveTab("architectures")}
                 style={{
-                  flex: 1,
+                  flex: "1 1 170px",
+                  minWidth: 0,
                   border: "none",
                   borderRadius: 8,
                   padding: "7px 12px",
                   fontSize: 12.5,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
                   fontWeight: activeTab === "architectures" ? 700 : 500,
                   background: activeTab === "architectures" ? "#ffffff" : "transparent",
                   color: activeTab === "architectures" ? "#047857" : "#475569",
@@ -1370,11 +1375,15 @@ export function App() {
                 aria-selected={activeTab === "cartography"}
                 onClick={() => setActiveTab("cartography")}
                 style={{
-                  flex: 1,
+                  flex: "1 1 140px",
+                  minWidth: 0,
                   border: "none",
                   borderRadius: 8,
                   padding: "7px 12px",
                   fontSize: 12.5,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
                   fontWeight: activeTab === "cartography" ? 700 : 500,
                   background: activeTab === "cartography" ? "#ffffff" : "transparent",
                   color: activeTab === "cartography" ? "#047857" : "#475569",
@@ -1394,11 +1403,15 @@ export function App() {
                   runScenariosComparison(activeScenarios);
                 }}
                 style={{
-                  flex: 1,
+                  flex: "1 1 140px",
+                  minWidth: 0,
                   border: "none",
                   borderRadius: 8,
                   padding: "7px 12px",
                   fontSize: 12.5,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
                   fontWeight: activeTab === "comparator" ? 700 : 500,
                   background: activeTab === "comparator" ? "#ffffff" : "transparent",
                   color: activeTab === "comparator" ? "#047857" : "#475569",
