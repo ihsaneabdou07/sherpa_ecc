@@ -778,10 +778,12 @@ export function App() {
         .studio-grid {
           display: grid;
           grid-template-columns: 280px minmax(0, 1.5fr) 360px;
-          gap: 22px;
+          gap: 28px;
           width: 100%;
+          max-width: 1800px;
+          margin: 0 auto;
           box-sizing: border-box;
-          padding: 18px 22px;
+          padding: 24px 28px;
           align-items: start;
         }
         .studio-grid.studio-grid--full {
@@ -790,11 +792,23 @@ export function App() {
         .studio-col {
           min-width: 0;
           width: 100%;
+          box-sizing: border-box;
           background: #ffffff;
           border: 1px solid #cbd5e1;
           border-radius: 16px;
-          box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+          box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+          overflow: hidden;
         }
+
+        /* Colonnes gauche et droite fixes pendant le scroll du centre */
+        .studio-grid:not(.studio-grid--full) > .studio-col:first-child,
+        .studio-grid:not(.studio-grid--full) > .studio-assistant {
+          position: sticky;
+          top: 16px;
+          max-height: calc(100vh - 32px);
+          overflow-y: auto;
+        }
+
         .arch-cards-grid {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -817,21 +831,32 @@ export function App() {
           grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 8px;
         }
+
         @media (max-width: 1180px) {
           .studio-grid:not(.studio-grid--full) {
             grid-template-columns: 275px minmax(0, 1fr);
-            gap: 18px;
+            gap: 20px;
           }
-          .studio-assistant {
+          .studio-grid:not(.studio-grid--full) > .studio-assistant {
             grid-column: 1 / -1;
+            position: static;
+            max-height: none;
+            overflow-y: visible;
           }
         }
+
         @media (max-width: 760px) {
           .studio-grid,
           .studio-grid.studio-grid--full {
             grid-template-columns: minmax(0, 1fr);
             padding: 12px;
             gap: 16px;
+          }
+          .studio-grid:not(.studio-grid--full) > .studio-col:first-child,
+          .studio-grid:not(.studio-grid--full) > .studio-assistant {
+            position: static;
+            max-height: none;
+            overflow-y: visible;
           }
           .four-axes-grid {
             grid-template-columns: minmax(0, 1fr);
