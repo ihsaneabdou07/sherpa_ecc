@@ -75,6 +75,7 @@ interface ConstraintsStatus {
 interface ArchitectureItem extends DiagramArchitectureItem {
   trl: string;
   radar: RadarScores;
+  breakdown?: Record<string, unknown>;
   reliability_pct?: number;
   robustness_score?: number;
   constraints_status?: ConstraintsStatus;
@@ -132,6 +133,12 @@ interface EvaluatedScenarioResult {
   productionTonnes: number;
 }
 
+interface ReliabilityContext {
+  gridEmissionFactor?: number;
+  annualProductionTonnes?: number;
+  desalShare?: number;
+}
+
 const DEFAULT_SCENARIOS: ScenarioConfig[] = [
   {
     id: "sc-1",
@@ -172,12 +179,18 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
-function getReliabilityMetrics(arch: ArchitectureItem): {
+function getReliabilityMetrics(
+  arch: ArchitectureItem,
+  context?: ReliabilityContext
+): {
   availabilityPct: number;
   robustnessScore: number;
 } {
   const eff = arch.radar?.efficiency_score ?? 75;
   const trlScore = arch.radar?.trl_score ?? 75;
+  const rawFlh =
+    arch.breakdown?.flh_h2_hours ?? arch.assumptions?.flh_res_hours ?? 3200;
+  const flhH2 = Number(rawFlh) || 3200;
   const hasStorage = (arch.flows?.battery_storage_mwh ?? 0) > 0 ? 3.5 : 0;
   const hasGridBackup = (arch.flows?.grid_electricity_gwh_per_yr ?? 0) > 0 ? 2.5 : 0;
   const violationPenalty =
@@ -185,11 +198,29 @@ function getReliabilityMetrics(arch: ArchitectureItem): {
       ? Math.min(12, arch.constraints_status.violations.length * 4)
       : 0;
 
+  const flhBonus = clamp(((flhH2 - 3000) / 3000) * 8, -6, 8);
+  const gridPenalty =
+    context?.gridEmissionFactor != null ? clamp(context.gridEmissionFactor * 32, 0, 9) : 0;
+  const scaleBonus =
+    context?.annualProductionTonnes != null
+      ? clamp((context.annualProductionTonnes - 50000) / 75000, -3, 4.5)
+      : 0;
+  const desalBonus = context?.desalShare != null ? context.desalShare * 2.5 : 0;
+
   const robustnessScore = Math.round(
     clamp(
       arch.robustness_score ??
         arch.radar?.reliability_score ??
-        eff * 0.45 + trlScore * 0.35 + hasStorage + hasGridBackup - violationPenalty + 12,
+        eff * 0.35 +
+          trlScore * 0.25 +
+          hasStorage +
+          hasGridBackup +
+          flhBonus +
+          scaleBonus +
+          desalBonus -
+          gridPenalty -
+          violationPenalty +
+          18,
       45,
       99
     )
@@ -232,16 +263,16 @@ function buildFallbackScenarioEvaluation(sc: ScenarioConfig): EvaluatedScenarioR
   const isMorocco = sc.contextTag === "Maroc";
   const scaleFactor = clamp(1 - (sc.annualProductionTonnes - 100000) / 1500000, 0.9, 1.05);
   const cost = Number(
-    (base.cost * (isMorocco ? 0.91 : 1.05) * scaleFactor + sc.carbonPriceEurPerTonne * 0.0022).toFixed(2)
+    (
+      base.cost * (isMorocco ? 0.91 : 1.05) * scaleFactor +
+      sc.carbonPriceEurPerTonne * 0.0022
+    ).toFixed(2)
   );
   const co2 = Number((base.co2 + sc.gridEmissionFactor * 2.4).toFixed(2));
   const water = Number((base.water * (isMorocco ? 1.05 : 0.96)).toFixed(1));
 
   const rawAvailability =
-    90.2 -
-    sc.gridEmissionFactor * 24 +
-    (isMorocco ? 2.4 : -1.8) +
-    base.relOffset;
+    90.2 - sc.gridEmissionFactor * 24 + (isMorocco ? 2.4 : -1.8) + base.relOffset;
   const availabilityPct = Number(clamp(rawAvailability, 72.0, 98.5).toFixed(1));
   const robustnessScore = Math.round(clamp((availabilityPct - 65) * 2.75, 45, 98));
 
@@ -314,7 +345,10 @@ export function App() {
 
   const [scenarios, setScenarios] = useState<ScenarioConfig[]>(DEFAULT_SCENARIOS);
   const [includeThirdScenario, setIncludeThirdScenario] = useState<boolean>(true);
-  const [evaluatedScenarios, setEvaluatedScenarios] = useState<Record<string, EvaluatedScenarioResult>>({});
+  const [
+    evaluatedScenarios,
+    setEvaluatedScenarios,
+  ] = useState<Record<string, EvaluatedScenarioResult>>({});
   const [comparingLoading, setComparingLoading] = useState<boolean>(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -399,7 +433,11 @@ export function App() {
       if (!topArch) {
         return buildFallbackScenarioEvaluation(sc);
       }
-      const rel = getReliabilityMetrics(topArch);
+      const rel = getReliabilityMetrics(topArch, {
+        gridEmissionFactor: sc.gridEmissionFactor,
+        annualProductionTonnes: sc.annualProductionTonnes,
+        desalShare: sc.contextTag === "Maroc" ? 0.8 : 0.5,
+      });
       return {
         scenarioId: sc.id,
         archName: topArch.badge,
@@ -739,7 +777,9 @@ export function App() {
       sensitivity_curve: studioData.sensitivity_curve ?? [],
       pareto_others: studioData.pareto_others ?? [],
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
     triggerDownload(blob, `sherpa_h2_${getExportSlug()}_${targetProduct.toLowerCase()}.json`);
   }
 
@@ -788,12 +828,20 @@ export function App() {
     );
   }
 
+  const currentReliabilityContext: ReliabilityContext = {
+    gridEmissionFactor: parseOptionalNumber(gridEmissionFactor),
+    annualProductionTonnes: production,
+    desalShare: 0.8,
+  };
+
   const selectedArch =
     studioData?.architectures.find((a) => a.id === selectedArchId) ??
     studioData?.architectures[0] ??
     null;
 
-  const selectedReliability = selectedArch ? getReliabilityMetrics(selectedArch) : null;
+  const selectedReliability = selectedArch
+    ? getReliabilityMetrics(selectedArch, currentReliabilityContext)
+    : null;
   const selectedTotalEnergyGwh = selectedArch?.flows
     ? Number(
         (
@@ -948,7 +996,15 @@ export function App() {
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <div style={{ background: "#059669", color: "#fff", padding: "4px 8px", borderRadius: 8, fontSize: 16 }}>
+          <div
+            style={{
+              background: "#059669",
+              color: "#fff",
+              padding: "4px 8px",
+              borderRadius: 8,
+              fontSize: 16,
+            }}
+          >
             🌱
           </div>
           <strong style={{ fontSize: 16 }}>
@@ -1086,7 +1142,9 @@ export function App() {
           <aside className="studio-col" style={{ padding: 16 }}>
             <h3 style={{ margin: "0 0 14px", fontSize: 15 }}>🎯 {t.yourProject}</h3>
 
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 8 }}>🗺️ {t.targetRegion}</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", marginBottom: 8 }}>
+              🗺️ {t.targetRegion}
+            </div>
             <MoroccoMap
               selectedRegion={regionName}
               geoJsonData={typedGeoJson}
@@ -1100,7 +1158,10 @@ export function App() {
             />
 
             <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "12px 0 6px" }}>
-              🏙️ {lang === "en" ? "City / Industrial hub (optional)" : "Ville / Pôle industriel (optionnel)"}
+              🏙️{" "}
+              {lang === "en"
+                ? "City / Industrial hub (optional)"
+                : "Ville / Pôle industriel (optionnel)"}
             </div>
             <select
               value={selectedCity}
@@ -1108,14 +1169,21 @@ export function App() {
                 const nextCity = e.target.value;
                 setSelectedCity(nextCity);
                 const foundRegion =
-                  Object.entries(citiesByRegion).find(([, cities]) => cities.includes(nextCity))?.[0] ??
-                  regionName;
+                  Object.entries(citiesByRegion).find(([, cities]) =>
+                    cities.includes(nextCity)
+                  )?.[0] ?? regionName;
                 setRegionName(foundRegion);
                 setApiRegion(foundRegion);
                 const label = nextCity ? `${nextCity} (${foundRegion})` : foundRegion;
                 fetchRecommendations(label, foundRegion, targetProduct, production, lang, nextCity);
               }}
-              style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
+              style={{
+                width: "100%",
+                padding: "8px 10px",
+                borderRadius: 8,
+                border: "1px solid #cbd5e1",
+                fontSize: 13,
+              }}
             >
               <option value="">
                 {lang === "en" ? `All region (${regionName})` : `Toute la région (${regionName})`}
@@ -1131,15 +1199,30 @@ export function App() {
               ))}
             </select>
 
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "14px 0 6px" }}>🧪 {t.targetProduct}</div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "14px 0 6px" }}>
+              🧪 {t.targetProduct}
+            </div>
             <select
               value={targetProduct}
               onChange={(e) => {
                 const nextProd = e.target.value;
                 setTargetProduct(nextProd);
-                fetchRecommendations(currentDisplayLocation, apiRegion, nextProd, production, lang, selectedCity);
+                fetchRecommendations(
+                  currentDisplayLocation,
+                  apiRegion,
+                  nextProd,
+                  production,
+                  lang,
+                  selectedCity
+                );
               }}
-              style={{ width: "100%", padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 13 }}
+              style={{
+                width: "100%",
+                padding: "8px 10px",
+                borderRadius: 8,
+                border: "1px solid #cbd5e1",
+                fontSize: 13,
+              }}
             >
               {availableProducts.map((prod) => (
                 <option key={prod} value={prod}>
@@ -1148,16 +1231,40 @@ export function App() {
               ))}
             </select>
 
-            <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "14px 0 6px" }}>📊 {t.annualProduction}</div>
-            <div style={{ display: "flex", border: "1px solid #cbd5e1", borderRadius: 8, overflow: "hidden" }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: "#475569", margin: "14px 0 6px" }}>
+              📊 {t.annualProduction}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                border: "1px solid #cbd5e1",
+                borderRadius: 8,
+                overflow: "hidden",
+              }}
+            >
               <input
                 type="number"
                 min={1}
                 value={production}
                 onChange={(e) => setProduction(Math.max(1, Number(e.target.value)))}
-                style={{ width: "100%", minWidth: 0, border: "none", padding: "8px 10px", fontSize: 13, color: "#0f172a" }}
+                style={{
+                  width: "100%",
+                  minWidth: 0,
+                  border: "none",
+                  padding: "8px 10px",
+                  fontSize: 13,
+                  color: "#0f172a",
+                }}
               />
-              <span style={{ background: "#f8fafc", padding: "8px 10px", fontSize: 11, color: "#64748b", whiteSpace: "nowrap" }}>
+              <span
+                style={{
+                  background: "#f8fafc",
+                  padding: "8px 10px",
+                  fontSize: 11,
+                  color: "#64748b",
+                  whiteSpace: "nowrap",
+                }}
+              >
                 {t.tonnesPerYear}
               </span>
             </div>
@@ -1172,7 +1279,14 @@ export function App() {
                 border: "1px solid #e2e8f0",
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: showAdvanced ? 10 : 0 }}>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  marginBottom: showAdvanced ? 10 : 0,
+                }}
+              >
                 <button
                   type="button"
                   onClick={() => setShowAdvanced((v) => !v)}
@@ -1332,7 +1446,16 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => fetchRecommendations(currentDisplayLocation, apiRegion, targetProduct, production, lang, selectedCity)}
+              onClick={() =>
+                fetchRecommendations(
+                  currentDisplayLocation,
+                  apiRegion,
+                  targetProduct,
+                  production,
+                  lang,
+                  selectedCity
+                )
+              }
               disabled={loading}
               style={{
                 marginTop: 16,
@@ -1370,7 +1493,11 @@ export function App() {
               }}
             >
               <h3 style={{ margin: 0, fontSize: 15, lineHeight: 1.35 }}>
-                {activeTab === "architectures" ? "⚡" : activeTab === "cartography" ? "🗺️" : "⚖️"}{" "}
+                {activeTab === "architectures"
+                  ? "⚡"
+                  : activeTab === "cartography"
+                    ? "🗺️"
+                    : "⚖️"}{" "}
                 {activeTab === "architectures"
                   ? t.recommendedTitle
                   : activeTab === "cartography"
@@ -1415,7 +1542,11 @@ export function App() {
                       <button
                         type="button"
                         onClick={handleExportExcel}
-                        title={lang === "en" ? "Export detailed styled workbook (.xlsx)" : "Exporter le classeur Excel détaillé (.xlsx)"}
+                        title={
+                          lang === "en"
+                            ? "Export detailed styled workbook (.xlsx)"
+                            : "Exporter le classeur Excel détaillé (.xlsx)"
+                        }
                         style={{
                           fontSize: 11.5,
                           fontWeight: 600,
@@ -1432,7 +1563,11 @@ export function App() {
                       <button
                         type="button"
                         onClick={handleExportJson}
-                        title={lang === "en" ? "Export full analysis as JSON" : "Exporter l'analyse complète en JSON"}
+                        title={
+                          lang === "en"
+                            ? "Export full analysis as JSON"
+                            : "Exporter l'analyse complète en JSON"
+                        }
                         style={{
                           fontSize: 11.5,
                           fontWeight: 600,
@@ -1600,23 +1735,52 @@ export function App() {
                     </div>
 
                     <div className="four-axes-grid" style={{ marginBottom: 0 }}>
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                      <div
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                        }}
+                      >
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                           💰 {lang === "en" ? "1. COST" : "1. COÛT"}
                         </div>
-                        <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                        <div
+                          style={{
+                            fontSize: 14.5,
+                            fontWeight: 800,
+                            color: "#0f172a",
+                            marginTop: 2,
+                          }}
+                        >
                           {selectedArch.cost} {selectedArch.unit}
                         </div>
                         <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
-                          {lang === "en" ? "Cost score" : "Score coût"} : {selectedArch.radar.cost_score}/100
+                          {lang === "en" ? "Cost score" : "Score coût"} :{" "}
+                          {selectedArch.radar.cost_score}/100
                         </div>
                       </div>
 
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                      <div
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                        }}
+                      >
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                           🌿 {lang === "en" ? "2. RESOURCES" : "2. RESSOURCES"}
                         </div>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                        <div
+                          style={{
+                            fontSize: 14,
+                            fontWeight: 800,
+                            color: "#0f172a",
+                            marginTop: 2,
+                          }}
+                        >
                           {selectedArch.co2} kg CO₂ · {selectedArch.water} L
                         </div>
                         <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
@@ -1626,23 +1790,56 @@ export function App() {
                         </div>
                       </div>
 
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                      <div
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                        }}
+                      >
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
-                          🛡️ {lang === "en" ? "3. RELIABILITY & AVAILABILITY" : "3. FIABILITÉ & DISPONIBILITÉ"}
+                          🛡️{" "}
+                          {lang === "en"
+                            ? "3. RELIABILITY & AVAILABILITY"
+                            : "3. FIABILITÉ & DISPONIBILITÉ"}
                         </div>
-                        <div style={{ fontSize: 14.5, fontWeight: 800, color: "#047857", marginTop: 2 }}>
-                          {selectedReliability.availabilityPct} % {lang === "en" ? "avail." : "dispo."}
+                        <div
+                          style={{
+                            fontSize: 14.5,
+                            fontWeight: 800,
+                            color: "#047857",
+                            marginTop: 2,
+                          }}
+                        >
+                          {selectedReliability.availabilityPct} %{" "}
+                          {lang === "en" ? "avail." : "dispo."}
                         </div>
                         <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
-                          {lang === "en" ? "Robustness" : "Robustesse"} : {selectedReliability.robustnessScore}/100 · {selectedArch.trl}
+                          {lang === "en" ? "Robustness" : "Robustesse"} :{" "}
+                          {selectedReliability.robustnessScore}/100 · {selectedArch.trl}
                         </div>
                       </div>
 
-                      <div style={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 10, padding: "10px 12px" }}>
+                      <div
+                        style={{
+                          background: "#fff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: 10,
+                          padding: "10px 12px",
+                        }}
+                      >
                         <div style={{ fontSize: 10.5, fontWeight: 700, color: "#64748b" }}>
                           🏭 {lang === "en" ? "4. PRODUCTION" : "4. PRODUCTION"}
                         </div>
-                        <div style={{ fontSize: 14.5, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                        <div
+                          style={{
+                            fontSize: 14.5,
+                            fontWeight: 800,
+                            color: "#0f172a",
+                            marginTop: 2,
+                          }}
+                        >
                           {(selectedEffectiveProductionTonnes ?? production).toLocaleString()} t/an
                         </div>
                         <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
@@ -1656,8 +1853,12 @@ export function App() {
                 <div className="arch-cards-grid">
                   {studioData.architectures.map((arch) => {
                     const isSelected = selectedArch?.id === arch.id;
-                    const outOfBounds = arch.constraints_status && !arch.constraints_status.within_limits;
-                    const { availabilityPct, robustnessScore } = getReliabilityMetrics(arch);
+                    const outOfBounds =
+                      arch.constraints_status && !arch.constraints_status.within_limits;
+                    const { availabilityPct, robustnessScore } = getReliabilityMetrics(
+                      arch,
+                      currentReliabilityContext
+                    );
                     return (
                       <div
                         key={arch.id}
@@ -1673,7 +1874,9 @@ export function App() {
                           borderRadius: 12,
                           padding: 14,
                           background: isSelected ? "#f8fafc" : "#ffffff",
-                          boxShadow: isSelected ? "0 6px 16px rgba(15, 23, 42, 0.08)" : "0 1px 2px rgba(15, 23, 42, 0.03)",
+                          boxShadow: isSelected
+                            ? "0 6px 16px rgba(15, 23, 42, 0.08)"
+                            : "0 1px 2px rgba(15, 23, 42, 0.03)",
                           cursor: "pointer",
                           transition: "all 0.15s ease",
                           display: "flex",
@@ -1682,7 +1885,15 @@ export function App() {
                         }}
                       >
                         <div>
-                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10 }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              marginBottom: 10,
+                            }}
+                          >
                             <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
                               <span
                                 style={{
@@ -1701,7 +1912,14 @@ export function App() {
                               >
                                 {arch.rank}
                               </span>
-                              <span style={{ fontWeight: 700, fontSize: 13.5, color: arch.color, lineHeight: 1.25 }}>
+                              <span
+                                style={{
+                                  fontWeight: 700,
+                                  fontSize: 13.5,
+                                  color: arch.color,
+                                  lineHeight: 1.25,
+                                }}
+                              >
                                 {arch.badge}
                               </span>
                             </div>
@@ -1765,24 +1983,33 @@ export function App() {
                               <span style={{ fontSize: 15 }}>💰</span>
                               <div style={{ minWidth: 0 }}>
                                 <div style={{ fontWeight: 700, color: "#0f172a" }}>
-                                  {arch.cost} <span style={{ fontWeight: 600, fontSize: 12 }}>{arch.unit}</span>
+                                  {arch.cost}{" "}
+                                  <span style={{ fontWeight: 600, fontSize: 12 }}>{arch.unit}</span>
                                 </div>
-                                <div style={{ fontSize: 11, color: "#64748b" }}>{t.productionCost}</div>
+                                <div style={{ fontSize: 11, color: "#64748b" }}>
+                                  {t.productionCost}
+                                </div>
                               </div>
                             </div>
 
                             <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                               <span style={{ fontSize: 15 }}>🌱</span>
                               <div style={{ minWidth: 0 }}>
-                                <div style={{ fontWeight: 700, color: "#0f172a" }}>{arch.co2} kg CO2/unit</div>
-                                <div style={{ fontSize: 11, color: "#64748b" }}>{t.co2Emissions}</div>
+                                <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                                  {arch.co2} kg CO2/unit
+                                </div>
+                                <div style={{ fontSize: 11, color: "#64748b" }}>
+                                  {t.co2Emissions}
+                                </div>
                               </div>
                             </div>
 
                             <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
                               <span style={{ fontSize: 15 }}>💧</span>
                               <div style={{ minWidth: 0 }}>
-                                <div style={{ fontWeight: 700, color: "#0f172a" }}>{arch.water} L/unit</div>
+                                <div style={{ fontWeight: 700, color: "#0f172a" }}>
+                                  {arch.water} L/unit
+                                </div>
                                 <div style={{ fontSize: 11, color: "#64748b" }}>{t.waterUse}</div>
                               </div>
                             </div>
@@ -1791,10 +2018,12 @@ export function App() {
                               <span style={{ fontSize: 15 }}>🛡️</span>
                               <div style={{ minWidth: 0 }}>
                                 <div style={{ fontWeight: 700, color: "#047857" }}>
-                                  {availabilityPct} % {lang === "en" ? "availability" : "disponibilité"}
+                                  {availabilityPct} %{" "}
+                                  {lang === "en" ? "availability" : "disponibilité"}
                                 </div>
                                 <div style={{ fontSize: 11, color: "#64748b" }}>
-                                  {lang === "en" ? "Robustness" : "Robustesse"} : {robustnessScore}/100
+                                  {lang === "en" ? "Robustness" : "Robustesse"} : {robustnessScore}
+                                  /100
                                 </div>
                               </div>
                             </div>
@@ -2022,7 +2251,14 @@ export function App() {
                         gap: 8,
                       }}
                     >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
                         <strong style={{ fontSize: 12.5, color: "#047857" }}>
                           {lang === "en" ? `Scenario #${idx + 1}` : `Scénario #${idx + 1}`}
                         </strong>
@@ -2083,7 +2319,9 @@ export function App() {
                           <label style={fieldLabelStyle}>{t.targetProduct}</label>
                           <select
                             value={sc.targetProduct}
-                            onChange={(e) => updateScenarioField(sc.id, "targetProduct", e.target.value)}
+                            onChange={(e) =>
+                              updateScenarioField(sc.id, "targetProduct", e.target.value)
+                            }
                             style={compactInputStyle}
                           >
                             {availableProducts.map((p) => (
@@ -2158,10 +2396,29 @@ export function App() {
                   ))}
                 </div>
 
-                <div style={{ overflowX: "auto", border: "1px solid #e2e8f0", borderRadius: 12 }}>
-                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, background: "#fff" }}>
+                <div
+                  style={{
+                    overflowX: "auto",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: 12,
+                  }}
+                >
+                  <table
+                    style={{
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      fontSize: 12.5,
+                      background: "#fff",
+                    }}
+                  >
                     <thead>
-                      <tr style={{ background: "#f8fafc", borderBottom: "1px solid #e2e8f0", textAlign: "left" }}>
+                      <tr
+                        style={{
+                          background: "#f8fafc",
+                          borderBottom: "1px solid #e2e8f0",
+                          textAlign: "left",
+                        }}
+                      >
                         <th style={{ padding: "10px 12px", color: "#334155" }}>
                           {lang === "en" ? "Criterion" : "Critère"}
                         </th>
@@ -2169,7 +2426,8 @@ export function App() {
                           <th key={sc.id} style={{ padding: "10px 12px", color: "#0f172a" }}>
                             <div>{sc.name}</div>
                             <div style={{ fontSize: 10.5, fontWeight: 500, color: "#64748b" }}>
-                              {sc.contextTag} · {sc.city || sc.region} · {formatProductLabel(sc.targetProduct)}
+                              {sc.contextTag} · {sc.city || sc.region} ·{" "}
+                              {formatProductLabel(sc.targetProduct)}
                             </div>
                           </th>
                         ))}
@@ -2220,7 +2478,10 @@ export function App() {
                         {activeScenarios.map((sc) => {
                           const ev = evaluatedScenarios[sc.id];
                           return (
-                            <td key={sc.id} style={{ padding: "9px 12px", color: "#047857", fontWeight: 700 }}>
+                            <td
+                              key={sc.id}
+                              style={{ padding: "9px 12px", color: "#047857", fontWeight: 700 }}
+                            >
                               {ev ? `${ev.availabilityPct} % (${ev.robustnessScore}/100)` : "—"}
                             </td>
                           );
@@ -2234,7 +2495,9 @@ export function App() {
                           const ev = evaluatedScenarios[sc.id];
                           return (
                             <td key={sc.id} style={{ padding: "9px 12px" }}>
-                              {ev ? `${ev.productionTonnes.toLocaleString()} t/an` : `${sc.annualProductionTonnes.toLocaleString()} t/an`}
+                              {ev
+                                ? `${ev.productionTonnes.toLocaleString()} t/an`
+                                : `${sc.annualProductionTonnes.toLocaleString()} t/an`}
                             </td>
                           );
                         })}
@@ -2289,7 +2552,15 @@ export function App() {
                 </div>
               )}
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 10, maxHeight: 420, overflowY: "auto" }}>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  maxHeight: 420,
+                  overflowY: "auto",
+                }}
+              >
                 {messages.map((m, idx) => (
                   <div
                     key={idx}
@@ -2302,7 +2573,15 @@ export function App() {
                       whiteSpace: "pre-line",
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4, fontWeight: 600 }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 6,
+                        marginBottom: 4,
+                        fontWeight: 600,
+                      }}
+                    >
                       <span>{m.role === "assistant" ? "🤖" : "👤"}</span>
                       <span>{m.role === "user" ? t.you : t.assistantName}</span>
                     </div>
@@ -2328,7 +2607,14 @@ export function App() {
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleSendChat()}
-                style={{ flex: 1, padding: "8px 10px", borderRadius: 8, border: "1px solid #cbd5e1", fontSize: 12.5, color: "#0f172a" }}
+                style={{
+                  flex: 1,
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "1px solid #cbd5e1",
+                  fontSize: 12.5,
+                  color: "#0f172a",
+                }}
               />
               <button
                 type="button"
@@ -2408,7 +2694,14 @@ export function App() {
             setTargetProduct(sc.target_product);
             setProduction(sc.annual_production_tonnes);
             const label = sc.city ? `${sc.city} (${sc.region})` : sc.region;
-            fetchRecommendations(label, sc.region, sc.target_product, sc.annual_production_tonnes, lang, sc.city ?? "");
+            fetchRecommendations(
+              label,
+              sc.region,
+              sc.target_product,
+              sc.annual_production_tonnes,
+              lang,
+              sc.city ?? ""
+            );
           }}
         />
       )}

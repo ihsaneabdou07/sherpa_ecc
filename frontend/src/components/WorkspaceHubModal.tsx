@@ -43,6 +43,48 @@ const MOROCCO_REGIONS = [
   "Souss-Massa",
 ];
 
+const LOCAL_MESSAGES_KEY = "sherpa_h2_workspace_messages_v1";
+const LOCAL_COLLEAGUES_KEY = "sherpa_h2_workspace_colleagues_v1";
+
+function loadLocalMessages(): TeamMessageItem[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_MESSAGES_KEY);
+    return raw ? (JSON.parse(raw) as TeamMessageItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalMessages(items: TeamMessageItem[]): void {
+  try {
+    localStorage.setItem(LOCAL_MESSAGES_KEY, JSON.stringify(items));
+  } catch {
+    // Ignorer si le stockage est plein ou indisponible
+  }
+}
+
+function loadLocalColleagues(): WorkProfile[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_COLLEAGUES_KEY);
+    return raw ? (JSON.parse(raw) as WorkProfile[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalColleagues(items: WorkProfile[]): void {
+  try {
+    localStorage.setItem(LOCAL_COLLEAGUES_KEY, JSON.stringify(items));
+  } catch {
+    // Ignorer si le stockage est plein ou indisponible
+  }
+}
+
+function upsertColleague(list: WorkProfile[], member: WorkProfile): WorkProfile[] {
+  const filtered = list.filter((c) => c.email.toLowerCase() !== member.email.toLowerCase());
+  return [member, ...filtered];
+}
+
 function formatMessageTime(isoDate: string, isEn: boolean): string {
   const parsed = new Date(isoDate);
   if (Number.isNaN(parsed.getTime())) return isoDate;
@@ -91,12 +133,14 @@ export function WorkspaceHubModal({
   const [department, setDepartment] = useState(profile.department);
   const [focusRegion, setFocusRegion] = useState(profile.focus_region);
   const [bio, setBio] = useState(profile.bio || "");
-  const [colleagues, setColleagues] = useState<WorkProfile[]>([]);
+  const [colleagues, setColleagues] = useState<WorkProfile[]>(() =>
+    upsertColleague(loadLocalColleagues(), profile)
+  );
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileSavedToast, setProfileSavedToast] = useState(false);
 
   // État Espace Commun
-  const [messages, setMessages] = useState<TeamMessageItem[]>([]);
+  const [messages, setMessages] = useState<TeamMessageItem[]>(() => loadLocalMessages());
   const [projectTag, setProjectTag] = useState(
     `${currentScenario.city || currentScenario.region} — ${currentScenario.target_product}`
   );
@@ -114,6 +158,11 @@ export function WorkspaceHubModal({
     setDepartment(profile.department);
     setFocusRegion(profile.focus_region);
     setBio(profile.bio || "");
+    setColleagues((prev) => {
+      const next = upsertColleague(prev, profile);
+      saveLocalColleagues(next);
+      return next;
+    });
   }, [profile]);
 
   useEffect(() => {
@@ -126,30 +175,62 @@ export function WorkspaceHubModal({
 
   async function fetchWorkspaceData(showSpinner = false) {
     if (showSpinner) setRefreshing(true);
+    let anyNetworkOk = false;
     try {
+      const headers: Record<string, string> = token
+        ? { Authorization: `Bearer ${token}` }
+        : {};
+
       const [profRes, msgRes] = await Promise.all([
-        fetch(`${apiBase}/workspace/profile`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        fetch(`${apiBase}/workspace/messages`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
+        fetch(`${apiBase}/workspace/profile`, { headers }),
+        fetch(`${apiBase}/workspace/messages`, { headers }),
       ]);
+
       if (profRes.ok) {
+        anyNetworkOk = true;
         const pData = await profRes.json();
-        setColleagues(pData.colleagues ?? []);
+        const serverColleagues: WorkProfile[] = Array.isArray(pData.colleagues)
+          ? pData.colleagues
+          : [];
+        const merged = upsertColleague(
+          serverColleagues.length > 0 ? serverColleagues : loadLocalColleagues(),
+          profile
+        );
+        setColleagues(merged);
+        saveLocalColleagues(merged);
       }
+
       if (msgRes.ok) {
+        anyNetworkOk = true;
         const mData = await msgRes.json();
-        setMessages(mData.messages ?? []);
+        const serverMsgs: TeamMessageItem[] = Array.isArray(mData.messages)
+          ? mData.messages
+          : [];
+        const localMsgs = loadLocalMessages();
+        const byId = new Map<string, TeamMessageItem>();
+        for (const item of [...serverMsgs, ...localMsgs]) {
+          byId.set(item.id, item);
+        }
+        const combined = Array.from(byId.values());
+        setMessages(combined);
+        saveLocalMessages(combined);
       }
-      setErrorBanner(null);
+
+      if (anyNetworkOk) {
+        setErrorBanner(null);
+      } else {
+        setErrorBanner(
+          isEn
+            ? "Server sync unavailable: working with local browser storage."
+            : "Synchronisation serveur indisponible : mode local actif dans le navigateur."
+        );
+      }
     } catch (err) {
       console.error("Workspace sync error:", err);
       setErrorBanner(
         isEn
-          ? "Unable to sync team workspace right now."
-          : "Impossible de synchroniser l'espace équipe pour le moment."
+          ? "Server unreachable: working with local browser storage."
+          : "Serveur inaccessible : mode local actif dans le navigateur."
       );
     } finally {
       if (showSpinner) setRefreshing(false);
@@ -197,31 +278,67 @@ export function WorkspaceHubModal({
     setSavingProfile(true);
     setProfileSavedToast(false);
     setErrorBanner(null);
+
+    const payload = {
+      full_name: fullName.trim() || profile.full_name,
+      job_title: jobTitle.trim(),
+      department: department.trim(),
+      focus_region: focusRegion.trim(),
+      bio: bio.trim(),
+    };
+
+    const localUpdated: WorkProfile = {
+      ...profile,
+      ...payload,
+    };
+
     try {
       const res = await fetch(`${apiBase}/workspace/profile`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({
-          full_name: fullName.trim() || profile.full_name,
-          job_title: jobTitle.trim(),
-          department: department.trim(),
-          focus_region: focusRegion.trim(),
-          bio: bio.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+
+      if (res.ok) {
+        const data = await res.json();
+        const savedProfile: WorkProfile = data?.profile ?? localUpdated;
+        onProfileUpdated(savedProfile);
+        setColleagues((prev) => {
+          const next = upsertColleague(prev, savedProfile);
+          saveLocalColleagues(next);
+          return next;
+        });
+        setProfileSavedToast(true);
+        await fetchWorkspaceData(false);
+      } else {
+        onProfileUpdated(localUpdated);
+        setColleagues((prev) => {
+          const next = upsertColleague(prev, localUpdated);
+          saveLocalColleagues(next);
+          return next;
+        });
+        setProfileSavedToast(true);
+        setErrorBanner(
+          isEn
+            ? `Profile saved locally (server returned HTTP ${res.status}).`
+            : `Profil enregistré localement (le serveur a renvoyé HTTP ${res.status}).`
+        );
       }
-      const data = await res.json();
-      onProfileUpdated(data.profile);
-      setProfileSavedToast(true);
-      await fetchWorkspaceData(false);
     } catch {
+      onProfileUpdated(localUpdated);
+      setColleagues((prev) => {
+        const next = upsertColleague(prev, localUpdated);
+        saveLocalColleagues(next);
+        return next;
+      });
+      setProfileSavedToast(true);
       setErrorBanner(
-        isEn ? "Failed to save profile changes." : "Échec de l'enregistrement du profil."
+        isEn
+          ? "Profile saved locally (server unreachable)."
+          : "Profil enregistré localement (serveur inaccessible)."
       );
     } finally {
       setSavingProfile(false);
@@ -232,27 +349,63 @@ export function WorkspaceHubModal({
     if (!newMessage.trim() || posting) return;
     setPosting(true);
     setErrorBanner(null);
+
+    const trimmedContent = newMessage.trim();
+    const cleanTag = projectTag.trim() || (isEn ? "General" : "Général");
+    const scenarioToAttach = attachScenario ? currentScenario : null;
+
+    const localMsg: TeamMessageItem = {
+      id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      author_email: profile.email,
+      author_name: fullName.trim() || profile.full_name,
+      organization: profile.organization,
+      project_tag: cleanTag,
+      content: trimmedContent,
+      shared_scenario: scenarioToAttach,
+      created_at: new Date().toISOString(),
+    };
+
     try {
       const res = await fetch(`${apiBase}/workspace/messages`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
-          project_tag: projectTag.trim() || (isEn ? "General" : "Général"),
-          content: newMessage.trim(),
-          shared_scenario: attachScenario ? currentScenario : null,
+          project_tag: cleanTag,
+          content: trimmedContent,
+          shared_scenario: scenarioToAttach,
         }),
       });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+
       setNewMessage("");
-      await fetchWorkspaceData(false);
+
+      if (res.ok) {
+        await fetchWorkspaceData(false);
+      } else {
+        setMessages((prev) => {
+          const next = [localMsg, ...prev];
+          saveLocalMessages(next);
+          return next;
+        });
+        setErrorBanner(
+          isEn
+            ? `Note posted locally (server returned HTTP ${res.status}).`
+            : `Note publiée localement (le serveur a renvoyé HTTP ${res.status}).`
+        );
+      }
     } catch {
+      setNewMessage("");
+      setMessages((prev) => {
+        const next = [localMsg, ...prev];
+        saveLocalMessages(next);
+        return next;
+      });
       setErrorBanner(
-        isEn ? "Unable to post message." : "Impossible de publier le message."
+        isEn
+          ? "Note posted locally (server unreachable)."
+          : "Note publiée localement (serveur inaccessible)."
       );
     } finally {
       setPosting(false);
@@ -271,12 +424,16 @@ export function WorkspaceHubModal({
     try {
       const res = await fetch(`${apiBase}/workspace/messages/${encodeURIComponent(messageId)}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (!res.ok) {
+      if (!res.ok && !messageId.startsWith("local-")) {
         throw new Error(`HTTP ${res.status}`);
       }
-      setMessages((prev) => prev.filter((item) => item.id !== messageId));
+      setMessages((prev) => {
+        const next = prev.filter((item) => item.id !== messageId);
+        saveLocalMessages(next);
+        return next;
+      });
     } catch {
       setErrorBanner(
         isEn ? "Unable to delete this message." : "Impossible de supprimer ce message."
@@ -424,9 +581,9 @@ export function WorkspaceHubModal({
         {errorBanner && (
           <div
             style={{
-              background: "#fef2f2",
-              borderBottom: "1px solid #fecaca",
-              color: "#b91c1c",
+              background: "#fffbeb",
+              borderBottom: "1px solid #fde68a",
+              color: "#92400e",
               padding: "8px 20px",
               fontSize: 12,
               fontWeight: 600,
