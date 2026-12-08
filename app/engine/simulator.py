@@ -11,7 +11,7 @@ from app.data_loader import (
 )
 from .batteries import compute_storage_and_ev_metrics
 from .hydrogen import compute_hydrogen_metrics
-from .nexus import compute_water_carbon_metrics
+from .nexus import compute_grid_backup_share, compute_water_carbon_metrics
 
 DEFAULTS_PATH = Path(__file__).resolve().parent.parent / "data" / "morocco_defaults.json"
 NOMINAL_GRID_EF_KG_PER_KWH = 0.05
@@ -61,47 +61,53 @@ def run_scenario_simulation(input_data: Dict[str, Any]) -> Dict[str, Any]:
     sherpa_ctx = _resolve_sherpa_resource_context(input_data)
 
     sim_input = dict(input_data)
-    if sim_input.get("flh_res_hours") is None and sherpa_ctx["pvgis_flh_hours"] is not None:
-        base_flh = float(defaults.get("green_hydrogen", {}).get("flh_res_hours", 2400.0))
-        sim_input["flh_res_hours"] = int(round(0.5 * base_flh + 0.5 * sherpa_ctx["pvgis_flh_hours"]))
+    if sherpa_ctx["pvgis_flh_hours"] is not None and not sim_input.get("custom_flh_override"):
+        base_flh = float(
+            sim_input.get("flh_res_hours")
+            or defaults.get("green_hydrogen", {}).get("flh_res_hours", 2400.0)
+        )
+        sim_input["flh_res_hours"] = int(
+            round(0.5 * base_flh + 0.5 * sherpa_ctx["pvgis_flh_hours"])
+        )
 
-    carbon_price_eur_per_t = float(sim_input.get("carbon_price_eur_per_tonne", 0.0) or 0.0)
-    water_cost_eur_per_m3 = float(sim_input.get("water_cost_eur_per_m3", 1.5) or 0.0)
-    grid_ef_kg_per_kwh = float(
-        sim_input.get("grid_emission_factor_kg_co2_per_kwh", NOMINAL_GRID_EF_KG_PER_KWH)
-        or 0.0
+    carbon_price_eur_per_t = max(0.0, float(sim_input.get("carbon_price_eur_per_tonne", 0.0) or 0.0))
+    water_cost_eur_per_m3 = max(0.0, float(sim_input.get("water_cost_eur_per_m3", 1.5) or 0.0))
+    grid_ef_kg_per_kwh = max(
+        0.0,
+        float(
+            sim_input.get("grid_emission_factor_kg_co2_per_kwh", NOMINAL_GRID_EF_KG_PER_KWH)
+            or 0.0
+        ),
     )
     desal_share = _clamp(float(sim_input.get("desalination_share", 0.70)), 0.0, 1.0)
     ev_share = _clamp(float(sim_input.get("ev_smart_charging_share", 0.40)), 0.0, 1.0)
     ely_res_ratio = _clamp(float(sim_input.get("ely_res_ratio", 0.75)), 0.0, 1.0)
-
-    grid_backup_share = _clamp((1.0 - ely_res_ratio) * 0.6, 0.0, 0.35)
+    grid_backup_share = compute_grid_backup_share(sim_input)
 
     h2_metrics = compute_hydrogen_metrics(sim_input, defaults)
     bat_metrics = compute_storage_and_ev_metrics(sim_input, defaults)
     nexus_metrics = compute_water_carbon_metrics(sim_input, h2_metrics, defaults)
 
-    base_lcoh = float(h2_metrics.get("lcoh_eur_per_kg", 0.0))
-    base_co2 = float(nexus_metrics.get("h2_carbon_intensity_kg_co2e_per_kg", 0.0))
-    water_m3_per_kg = float(nexus_metrics.get("water_m3_per_kg_h2", 0.02))
+    lcoh_with_water = float(h2_metrics.get("lcoh_eur_per_kg", 0.0))
+    water_m3_per_kg = float(nexus_metrics.get("water_m3_per_kg_h2", h2_metrics.get("water_m3_per_kg_h2", 0.01)))
+    water_cost_per_kg_h2 = float(
+        h2_metrics.get("lcoh_water_eur_per_kg", water_m3_per_kg * water_cost_eur_per_m3)
+    )
+    base_lcoh_no_water = max(0.0, lcoh_with_water - water_cost_per_kg_h2)
+
+    adjusted_co2 = round(float(nexus_metrics.get("h2_carbon_intensity_kg_co2e_per_kg", 0.0)), 3)
     flh_h2_hours = float(h2_metrics.get("flh_h2_hours", 0.0))
     flexibility_index = float(bat_metrics.get("system_flexibility_index", 0.0))
     water_carbon_footprint = float(
         nexus_metrics.get("water_carbon_footprint_res_kg_co2e_per_m3", 0.0)
     )
 
-    grid_delta_ef = max(0.0, grid_ef_kg_per_kwh - NOMINAL_GRID_EF_KG_PER_KWH)
-    spec_kwh_per_kg = float(h2_metrics.get("specific_energy_kwh_per_kg", 52.0))
-    grid_co2_adder = grid_delta_ef * spec_kwh_per_kg * grid_backup_share
-    adjusted_co2 = round(base_co2 + grid_co2_adder, 3)
-
-    water_cost_per_kg_h2 = water_m3_per_kg * water_cost_eur_per_m3
     carbon_cost_per_kg_h2 = (adjusted_co2 / 1000.0) * carbon_price_eur_per_t
-    effective_lcoh = round(base_lcoh + water_cost_per_kg_h2 + carbon_cost_per_kg_h2, 3)
+    effective_lcoh = round(lcoh_with_water + carbon_cost_per_kg_h2, 3)
 
     h2_metrics_updated = {
         **h2_metrics,
-        "lcoh_base_eur_per_kg": round(base_lcoh, 3),
+        "lcoh_base_eur_per_kg": round(base_lcoh_no_water, 3),
         "water_cost_eur_per_kg_h2": round(water_cost_per_kg_h2, 3),
         "carbon_cost_eur_per_kg_h2": round(carbon_cost_per_kg_h2, 3),
         "lcoh_eur_per_kg": effective_lcoh,

@@ -2,6 +2,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 from typing import Any
+import unicodedata
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "sherpa_master_db.json"
 
@@ -13,6 +14,13 @@ CANONICAL_PRODUCTS = [
 ]
 
 
+def _norm_str(val: Any) -> str:
+    text = str(val or "").strip().lower()
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", text) if unicodedata.category(ch) != "Mn"
+    )
+
+
 @lru_cache(maxsize=1)
 def get_master_db() -> dict[str, Any]:
     if not DB_PATH.exists():
@@ -20,15 +28,54 @@ def get_master_db() -> dict[str, Any]:
     return json.loads(DB_PATH.read_text(encoding="utf-8"))
 
 
+def reload_master_db() -> dict[str, Any]:
+    """Vide le cache mémoire et recharge sherpa_master_db.json après un import."""
+    get_master_db.cache_clear()
+    return get_master_db()
+
+
+def get_custom_site_overrides(
+    region: str | None, city: str | None = None
+) -> dict[str, Any]:
+    """Retourne les valeurs importées dans custom_tables correspondant à la ville ou région."""
+    db = get_master_db()
+    custom_tables = db.get("custom_tables")
+    if not isinstance(custom_tables, dict):
+        return {}
+
+    candidates = [c for c in (_norm_str(city), _norm_str(region)) if c]
+    if not candidates:
+        return {}
+
+    for target in candidates:
+        for rows in custom_tables.values():
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                loc_val = _norm_str(
+                    row.get("city")
+                    or row.get("ville")
+                    or row.get("region")
+                    or row.get("id")
+                    or ""
+                )
+                if loc_val == target:
+                    return row
+    return {}
+
+
 def get_pvgis_site_metrics(site_or_region: str) -> dict[str, Any] | None:
     db = get_master_db()
     solar = db.get("solar_pvgis", {})
-    key_lower = site_or_region.lower()
+    key_norm = _norm_str(site_or_region)
     for site, metrics in solar.items():
-        if (
-            site.lower() in key_lower
-            or str(metrics.get("region", "")).lower() in key_lower
-        ):
+        if not isinstance(metrics, dict):
+            continue
+        site_norm = _norm_str(site)
+        reg_norm = _norm_str(metrics.get("region", ""))
+        if (site_norm and site_norm in key_norm) or (reg_norm and reg_norm in key_norm):
             return metrics
     return None
 
@@ -36,11 +83,32 @@ def get_pvgis_site_metrics(site_or_region: str) -> dict[str, Any] | None:
 def get_wind_gwa_summary(region: str) -> dict[str, Any] | None:
     db = get_master_db()
     wind = db.get("wind_gwa", {})
-    key_lower = region.lower()
+    key_norm = _norm_str(region)
     for reg, data in wind.items():
-        if reg.lower() in key_lower or key_lower in reg.lower():
+        reg_norm = _norm_str(reg)
+        if reg_norm and (reg_norm in key_norm or key_norm in reg_norm):
             return data
     return None
+
+
+def get_wind_flh_bonus_hours(region: str) -> float:
+    wind = get_wind_gwa_summary(region)
+    if not isinstance(wind, dict):
+        return 0.0
+    for k, v in wind.items():
+        kl = _norm_str(k)
+        if any(w in kl for w in ("flh", "full_load", "capacity_factor", "cf")) and isinstance(
+            v, (int, float)
+        ):
+            val = float(v)
+            if 0.0 < val <= 1.0:
+                return round(val * 8760.0 * 0.25, 1)
+            if 100.0 <= val <= 6000.0:
+                return round((val - 2500.0) * 0.15, 1)
+    sheets = wind.get("sheets")
+    if isinstance(sheets, dict) and sheets:
+        return 120.0
+    return 0.0
 
 
 def _extract_numeric_mean(
@@ -59,7 +127,7 @@ def _extract_numeric_mean(
         for k, v in row.items():
             if v is None:
                 continue
-            kl = str(k).lower()
+            kl = _norm_str(k)
             if any(w in kl for w in keywords):
                 try:
                     raw_num = str(v).replace(",", ".").split()[0]
@@ -77,7 +145,7 @@ def get_desalination_sec_kwh_m3(default: float = 3.5) -> float:
     rows = (desal.get("Synthese_modele") or []) + (desal.get("Technologies") or [])
     return _extract_numeric_mean(
         rows,
-        ("sec", "kwh/m3", "kwh_m3", "énergie", "energie", "consommation"),
+        ("sec", "kwh/m3", "kwh_m3", "energie", "consommation"),
         default,
         1.0,
         25.0,
@@ -90,7 +158,7 @@ def get_storage_cost_eur_kwh(default: float = 180.0) -> float:
     rows = (stock.get("Couts_Maroc") or []) + (stock.get("Synthese_modele") or [])
     return _extract_numeric_mean(
         rows,
-        ("capex", "coût", "cout", "eur/kwh", "€/kwh", "mad/kwh"),
+        ("capex", "cout", "eur/kwh", "€/kwh", "mad/kwh"),
         default,
         20.0,
         2500.0,
@@ -102,23 +170,23 @@ def get_efuels_product_data(target_product: str) -> dict[str, Any] | None:
     efuels = db.get("efuels_v2", {})
     products = efuels.get("Produits_efuels", [])
     if isinstance(products, list):
-        p_low = target_product.strip().lower()
+        p_low = _norm_str(target_product)
         for row in products:
             if not isinstance(row, dict):
                 continue
-            prod_col = str(row.get("produit") or "").strip().lower()
-            joined = " ".join(str(v) for v in row.values() if v is not None).lower()
+            prod_col = _norm_str(row.get("produit") or "")
+            joined = _norm_str(" ".join(str(v) for v in row.values() if v is not None))
             if (
                 p_low == prod_col
-                or p_low in joined
-                or ("methanol" in p_low and "méthanol" in joined)
-                or ("methane" in p_low and ("méthane" in joined or "sng" in joined))
+                or (p_low and p_low in joined)
+                or ("methanol" in p_low and "methanol" in joined)
+                or ("methane" in p_low and ("methane" in joined or "sng" in joined))
             ):
                 return row
     payload = efuels.get("json_payload")
     if isinstance(payload, dict):
         for k, v in payload.items():
-            if target_product.lower() in str(k).lower():
+            if _norm_str(target_product) in _norm_str(k):
                 return {"key": k, "data": v}
     return None
 
@@ -244,6 +312,7 @@ def get_available_products() -> list[str]:
         "e-diesel": "e-Diesel",
         "e-gasoline": "e-Gasoline",
         "e-ammonia": "e-Ammonia",
+        "e-methane": "e-Methane",
     }
 
     efuels = db.get("efuels_v2") or {}
@@ -253,7 +322,7 @@ def get_available_products() -> list[str]:
             for row in rows:
                 if not isinstance(row, dict):
                     continue
-                raw_name = str(row.get("produit") or "").strip().lower()
+                raw_name = _norm_str(row.get("produit") or "")
                 canonical = mapping.get(raw_name)
                 if canonical and canonical not in found:
                     found.append(canonical)

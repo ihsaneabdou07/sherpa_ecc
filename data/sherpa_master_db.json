@@ -212639,5 +212639,366 @@
         "Usage": "Regroupement par famille"
       }
     ]
+  },
+  "custom_tables": {
+    "Architectures": [
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": "Region / Région",
+        "unnamed:_1": "Laâyoune-Sakia El Hamra",
+        "unnamed:_2": null,
+        "unnamed:_3": NaN,
+        "unnamed:_4": null,
+        "unnamed:_5": null,
+        "unnamed:_6": NaN,
+        "unnamed:_7": null,
+        "unnamed:_8": null,
+        "unnamed:_9": null,
+        "unnamed:_10": null,
+        "unnamed:_11": null,
+        "unnamed:_12": null,
+        "unnamed:_13": null,
+        "unnamed:_14": NaN
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": "City / Hub",
+        "unnamed:_1": "Laâyoune",
+        "unnamed:_2": null,
+        "unnamed:_3": NaN,
+        "unnamed:_4": null,
+        "unnamed:_5": null,
+        "unnamed:_6": NaN,
+        "unnamed:_7": null,
+        "unnamed:_8": null,
+        "unnamed:_9": null,
+        "unnamed:_10": null,
+        "unnamed:_11": null,
+        "unnamed:_12": null,
+        "unnamed:_13": null,
+        "unnamed:_14": NaN
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": "Target Product / Produit",
+        "unnamed:_1": "e-Methanol",
+        "unnamed:_2": null,
+        "unnamed:_3": NaN,
+        "unnamed:_4": null,
+        "unnamed:_5": null,
+        "unnamed:_6": NaN,
+        "unnamed:_7": null,
+        "unnamed:_8": null,
+        "unnamed:_9": null,
+        "unnamed:_10": null,
+        "unnamed:_11": null,
+        "unnamed:_12": null,
+        "unnamed:_13": null,
+        "unnamed:_14": NaN
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": "Annual Production (t/yr)",
+        "unnamed:_1": 100000,
+        "unnamed:_2": null,
+        "unnamed:_3": NaN,
+        "unnamed:_4": null,
+        "unnamed:_5": null,
+        "unnamed:_6": NaN,
+        "unnamed:_7": null,
+        "unnamed:_8": null,
+        "unnamed:_9": null,
+        "unnamed:_10": null,
+        "unnamed:_11": null,
+        "unnamed:_12": null,
+        "unnamed:_13": null,
+        "unnamed:_14": NaN
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": "Override: carbon_price_eur_per_tonne",
+        "unnamed:_1": 2,
+        "unnamed:_2": null,
+        "unnamed:_3": NaN,
+        "unnamed:_4": null,
+        "unnamed:_5": null,
+        "unnamed:_6": NaN,
+        "unnamed:_7": null,
+        "unnamed:_8": null,
+        "unnamed:_9": null,
+        "unnamed:_10": null,
+        "unnamed:_11": null,
+        "unnamed:_12": null,
+        "unnamed:_13": null,
+        "unnamed:_14": NaN
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": "Rang",
+        "unnamed:_1": "Architecture",
+        "unnamed:_2": "Coût unitaire",
+        "unnamed:_3": "Unité",
+        "unnamed:_4": "CO2 (kg/u)",
+        "unnamed:_5": "Eau (L/u)",
+        "unnamed:_6": "TRL",
+        "unnamed:_7": "Ély (MW)",
+        "unnamed:_8": "EnR (MW)",
+        "unnamed:_9": "Ratio Ély/EnR",
+        "unnamed:_10": "Stockage (h)",
+        "unnamed:_11": "FLH H2 (h)",
+        "unnamed:_12": "Rend. (%)",
+        "unnamed:_13": "Flex (/100)",
+        "unnamed:_14": "Conformité"
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": 1,
+        "unnamed:_1": "Best overall",
+        "unnamed:_2": 0.79,
+        "unnamed:_3": "MAD/L",
+        "unnamed:_4": 0.78,
+        "unnamed:_5": 1.6,
+        "unnamed:_6": "TRL 8",
+        "unnamed:_7": 100,
+        "unnamed:_8": 133.3,
+        "unnamed:_9": 0.75,
+        "unnamed:_10": 4,
+        "unnamed:_11": 5029.3,
+        "unnamed:_12": 67.8,
+        "unnamed:_13": 48.2,
+        "unnamed:_14": "OK"
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": 2,
+        "unnamed:_1": "Lowest cost",
+        "unnamed:_2": 0.74,
+        "unnamed:_3": "MAD/L",
+        "unnamed:_4": 0.7,
+        "unnamed:_5": 2.5,
+        "unnamed:_6": "TRL 8",
+        "unnamed:_7": 100,
+        "unnamed:_8": 111.1,
+        "unnamed:_9": 0.9,
+        "unnamed:_10": 2,
+        "unnamed:_11": 4191.1,
+        "unnamed:_12": 67.3,
+        "unnamed:_13": 26.8,
+        "unnamed:_14": "OK"
+      },
+      {
+        "h2-maroc_decision_studio_—_rapport_techno-economique_(laâyoune_(laâyoune-sakia_el_hamra))": 3,
+        "unnamed:_1": "Lowest CO2",
+        "unnamed:_2": 0.86,
+        "unnamed:_3": "MAD/L",
+        "unnamed:_4": 0.69,
+        "unnamed:_5": 2.1,
+        "unnamed:_6": "TRL 8",
+        "unnamed:_7": 100,
+        "unnamed:_8": 153.8,
+        "unnamed:_9": 0.65,
+        "unnamed:_10": 6,
+        "unnamed:_11": 5803.1,
+        "unnamed:_12": 68,
+        "unnamed:_13": 73.2,
+        "unnamed:_14": "OK"
+      }
+    ],
+    "Décomposition Coûts": [
+      {
+        "decomposition_du_coût_unitaire_par_poste": "Architecture",
+        "unnamed:_1": "CAPEX & OPEX",
+        "unnamed:_2": "Électricité EnR",
+        "unnamed:_3": "Eau & Dessalement",
+        "unnamed:_4": "Coût Carbone",
+        "unnamed:_5": "Total"
+      },
+      {
+        "decomposition_du_coût_unitaire_par_poste": "Best overall",
+        "unnamed:_1": 0.358,
+        "unnamed:_2": 0.421,
+        "unnamed:_3": 0.01,
+        "unnamed:_4": 0.001,
+        "unnamed:_5": 0.79
+      },
+      {
+        "decomposition_du_coût_unitaire_par_poste": "Lowest cost",
+        "unnamed:_1": 0.368,
+        "unnamed:_2": 0.362,
+        "unnamed:_3": 0.009,
+        "unnamed:_4": 0.001,
+        "unnamed:_5": 0.74
+      },
+      {
+        "decomposition_du_coût_unitaire_par_poste": "Lowest CO2",
+        "unnamed:_1": 0.359,
+        "unnamed:_2": 0.487,
+        "unnamed:_3": 0.012,
+        "unnamed:_4": 0.002,
+        "unnamed:_5": 0.86
+      }
+    ],
+    "Sensibilité & Pareto": [
+      {
+        "analyse_de_sensibilite_(flh)": "FLH (h)",
+        "unnamed:_1": "Variation",
+        "unnamed:_2": "#1 Best overall",
+        "unnamed:_3": "#2 Lowest cost",
+        "unnamed:_4": "#3 Lowest CO2"
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 3280,
+        "unnamed:_1": "-19%",
+        "unnamed:_2": 0.88,
+        "unnamed:_3": 0.84,
+        "unnamed:_4": 0.94
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 3690,
+        "unnamed:_1": "-9%",
+        "unnamed:_2": 0.83,
+        "unnamed:_3": 0.78,
+        "unnamed:_4": 0.89
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 4100,
+        "unnamed:_1": "+0%",
+        "unnamed:_2": 0.79,
+        "unnamed:_3": 0.74,
+        "unnamed:_4": 0.86
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 4510,
+        "unnamed:_1": "+10%",
+        "unnamed:_2": 0.76,
+        "unnamed:_3": 0.71,
+        "unnamed:_4": 0.82
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 4920,
+        "unnamed:_1": "+19%",
+        "unnamed:_2": 0.73,
+        "unnamed:_3": 0.68,
+        "unnamed:_4": 0.8
+      },
+      {
+        "analyse_de_sensibilite_(flh)": "Pareto Frontier (Cost vs CO2)",
+        "unnamed:_1": null,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": "Cost",
+        "unnamed:_1": "CO2 (kg/u)",
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.73,
+        "unnamed:_1": 0.92,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.76,
+        "unnamed:_1": 0.87,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.79,
+        "unnamed:_1": 0.82,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.83,
+        "unnamed:_1": 0.76,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.86,
+        "unnamed:_1": 0.71,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.89,
+        "unnamed:_1": 0.66,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.93,
+        "unnamed:_1": 0.61,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.96,
+        "unnamed:_1": 0.56,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 0.99,
+        "unnamed:_1": 0.5,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 1.02,
+        "unnamed:_1": 0.45,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 1.06,
+        "unnamed:_1": 0.4,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 1.09,
+        "unnamed:_1": 0.35,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 1.12,
+        "unnamed:_1": 0.3,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 1.16,
+        "unnamed:_1": 0.24,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 1.19,
+        "unnamed:_1": 0.19,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      },
+      {
+        "analyse_de_sensibilite_(flh)": 1.22,
+        "unnamed:_1": 0.14,
+        "unnamed:_2": null,
+        "unnamed:_3": null,
+        "unnamed:_4": null
+      }
+    ]
   }
 }

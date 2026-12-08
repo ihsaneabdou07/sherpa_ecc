@@ -6,11 +6,11 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from fastapi.middleware.cors import CORSMiddleware
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from app.auth_workspace import router as workspace_router
+from app.data_import import router as data_import_router
 from app.data_loader import (
     get_available_products,
     get_available_regions_and_cities,
@@ -38,16 +38,6 @@ from src.ai_assistant import generer_explication
 from src.comparaison import comparer_scenarios
 from src.engine import optimiser_architecture
 
-app = FastAPI(title="SHERPA DECISION STUDIO - ECC")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 logging.basicConfig(
     level=getattr(logging, os.getenv("LOG_LEVEL", "INFO").upper(), logging.INFO),
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -60,6 +50,7 @@ app = FastAPI(
     description="API de simulation techno-économique et d'aide à la décision Power-to-X au Maroc (SHERPA ECC).",
 )
 app.include_router(workspace_router)
+app.include_router(data_import_router)
 
 raw_origins = os.getenv("CORS_ORIGINS", "*")
 cors_origins = (

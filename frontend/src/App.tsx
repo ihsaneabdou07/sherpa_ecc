@@ -15,6 +15,8 @@ import {
   type ArchitectureItem as DiagramArchitectureItem,
   type FlowTargetProduct,
 } from "./components/EcosystemFlowDiagram";
+import { ExcelImportButton } from "./components/ExcelImportButton";
+import { DemoGuideModal, type DemoStepPreset } from "./components/DemoGuideModal";
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, "") ||
@@ -280,6 +282,7 @@ export function App() {
 
   const [session, setSession] = useState<AuthSession | null>(() => loadSavedSession());
   const [workspaceModalTab, setWorkspaceModalTab] = useState<"team" | "profile" | null>(null);
+  const [showDemoModal, setShowDemoModal] = useState(false);
   const [activeTab, setActiveTab] = useState<StudioTab>("architectures");
 
   const [citiesByRegion, setCitiesByRegion] = useState<Record<string, string[]>>(
@@ -458,6 +461,58 @@ export function App() {
     );
   }
 
+  function handleApplyDemoStep(preset: DemoStepPreset["apply"]) {
+    if (!preset) return;
+
+    const nextRegion = preset.region ?? regionName;
+    const nextCity = preset.city !== undefined ? preset.city : selectedCity;
+    const nextProd = preset.targetProduct ?? targetProduct;
+    const nextProdQty = preset.production ?? production;
+    const nextCarbonPrice = preset.carbonPrice !== undefined ? preset.carbonPrice : carbonPrice;
+    const nextMaxCost = preset.maxCost !== undefined ? preset.maxCost : maxCost;
+
+    if (preset.region) {
+      setRegionName(preset.region);
+      setApiRegion(preset.region);
+    }
+    if (preset.city !== undefined) setSelectedCity(preset.city);
+    if (preset.targetProduct) setTargetProduct(preset.targetProduct);
+    if (preset.production !== undefined) setProduction(preset.production);
+    if (preset.carbonPrice !== undefined) setCarbonPrice(preset.carbonPrice);
+    if (preset.maxCost !== undefined) setMaxCost(preset.maxCost);
+
+    if (preset.tab) {
+      setActiveTab(preset.tab);
+    }
+
+    if (preset.openComparator) {
+      setActiveTab("comparator");
+      runScenariosComparison(activeScenarios);
+      return;
+    }
+
+    if (preset.runSimulation) {
+      const label = nextCity ? `${nextCity} (${nextRegion})` : nextRegion;
+      const overridesPayload = buildOverridesPayload({
+        carbonPrice: nextCarbonPrice,
+        waterCost,
+        gridEmissionFactor,
+        maxCost: nextMaxCost,
+        maxCo2,
+        maxWater,
+      });
+      fetchRecommendations(
+        label,
+        nextRegion,
+        nextProd,
+        nextProdQty,
+        lang,
+        nextCity,
+        overridesPayload
+      );
+    }
+  }
+
   async function loadLocationsCatalog() {
     try {
       const res = await fetch(`${API_BASE}/locations`);
@@ -607,6 +662,19 @@ export function App() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handleAfterExcelImport() {
+    await loadLocationsCatalog();
+    await fetchRecommendations(
+      currentDisplayLocation,
+      apiRegion,
+      targetProduct,
+      production,
+      lang,
+      selectedCity
+    );
+    await runScenariosComparison(activeScenarios);
   }
 
   useEffect(() => {
@@ -800,7 +868,6 @@ export function App() {
           overflow: hidden;
         }
 
-        /* Colonnes gauche et droite fixes pendant le scroll du centre */
         .studio-grid:not(.studio-grid--full) > .studio-col:first-child,
         .studio-grid:not(.studio-grid--full) > .studio-assistant {
           position: sticky;
@@ -939,6 +1006,23 @@ export function App() {
               EN
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowDemoModal(true)}
+            style={{
+              background: "#f8fafc",
+              color: "#0f172a",
+              border: "1px solid #cbd5e1",
+              padding: "4px 10px",
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            🎬 {lang === "en" ? "Demo Guide" : "Démo guidée"}
+          </button>
 
           <button
             type="button"
@@ -1319,44 +1403,52 @@ export function App() {
                   </span>
                 )}
 
-                {studioData && (
-                  <div style={{ display: "inline-flex", gap: 6 }}>
-                    <button
-                      type="button"
-                      onClick={handleExportExcel}
-                      title={lang === "en" ? "Export detailed styled workbook (.xlsx)" : "Exporter le classeur Excel détaillé (.xlsx)"}
-                      style={{
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        color: "#047857",
-                        background: "#ecfdf5",
-                        border: "1px solid #a7f3d0",
-                        padding: "3px 9px",
-                        borderRadius: 8,
-                        cursor: "pointer",
-                      }}
-                    >
-                      📊 {lang === "en" ? "Export Excel (.xlsx)" : "Exporter Excel (.xlsx)"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExportJson}
-                      title={lang === "en" ? "Export full analysis as JSON" : "Exporter l'analyse complète en JSON"}
-                      style={{
-                        fontSize: 11.5,
-                        fontWeight: 600,
-                        color: "#334155",
-                        background: "#f8fafc",
-                        border: "1px solid #cbd5e1",
-                        padding: "3px 9px",
-                        borderRadius: 8,
-                        cursor: "pointer",
-                      }}
-                    >
-                      📥 JSON
-                    </button>
-                  </div>
-                )}
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                  <ExcelImportButton
+                    apiBaseUrl={API_BASE}
+                    defaultSection="custom_tables"
+                    onImported={handleAfterExcelImport}
+                  />
+
+                  {studioData && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleExportExcel}
+                        title={lang === "en" ? "Export detailed styled workbook (.xlsx)" : "Exporter le classeur Excel détaillé (.xlsx)"}
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: "#047857",
+                          background: "#ecfdf5",
+                          border: "1px solid #a7f3d0",
+                          padding: "3px 9px",
+                          borderRadius: 8,
+                          cursor: "pointer",
+                        }}
+                      >
+                        📊 {lang === "en" ? "Export Excel (.xlsx)" : "Exporter Excel (.xlsx)"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportJson}
+                        title={lang === "en" ? "Export full analysis as JSON" : "Exporter l'analyse complète en JSON"}
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: "#334155",
+                          background: "#f8fafc",
+                          border: "1px solid #cbd5e1",
+                          padding: "3px 9px",
+                          borderRadius: 8,
+                          cursor: "pointer",
+                        }}
+                      >
+                        📥 JSON
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -2258,6 +2350,14 @@ export function App() {
           </aside>
         )}
       </div>
+
+      {showDemoModal && (
+        <DemoGuideModal
+          lang={lang}
+          onClose={() => setShowDemoModal(false)}
+          onApplyStep={handleApplyDemoStep}
+        />
+      )}
 
       {detailArchId && studioData && (
         <ArchitectureDetailModal

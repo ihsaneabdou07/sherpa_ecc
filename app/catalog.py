@@ -1,6 +1,6 @@
 import unicodedata
 from typing import Dict, Optional
-from app.data_loader import get_pvgis_site_metrics
+from app.data_loader import get_pvgis_site_metrics, get_wind_flh_bonus_hours
 
 REGION_PROFILES: Dict[str, dict] = {
     "Tanger-Tétouan-Al Hoceïma": {"lcoe": 0.029, "flh_res": 3650, "desal_share": 0.70},
@@ -55,7 +55,7 @@ PRODUCT_FACTORS: Dict[str, dict] = {
     "e-Kerosene": {"unit": "MAD/L", "cost_mult": 0.41, "co2_mult": 0.49, "water_mult": 2.2, "trl": "TRL 8"},
     "e-Diesel": {"unit": "MAD/L", "cost_mult": 0.39, "co2_mult": 0.48, "water_mult": 2.1, "trl": "TRL 8"},
     "e-Gasoline": {"unit": "MAD/L", "cost_mult": 0.35, "co2_mult": 0.46, "water_mult": 2.0, "trl": "TRL 8"},
-    "e-Ammonia": {"unit": "€/t", "cost_mult": 0.28, "co2_mult": 0.05, "water_mult": 1.6, "trl": "TRL 8"},
+    "e-Ammonia": {"unit": "€/kg", "cost_mult": 0.28, "co2_mult": 0.05, "water_mult": 1.6, "trl": "TRL 8"},
     "e-Methane": {"unit": "MAD/L", "cost_mult": 0.31, "co2_mult": 0.45, "water_mult": 1.9, "trl": "TRL 7-8"},
 }
 
@@ -67,42 +67,58 @@ def normalize_text(text: str) -> str:
     )
 
 
+def apply_pvgis_override(
+    region: str, city: str | None, base_flh: float, base_lcoe: float
+) -> tuple[float, float]:
+    wind_bonus = get_wind_flh_bonus_hours(region)
+    adjusted_flh = max(1800.0, float(base_flh) + wind_bonus)
+
+    query = f"{city or ''} {region}".strip()
+    metrics = get_pvgis_site_metrics(query)
+    if not metrics or metrics.get("hours_analyzed", 0) < 8760:
+        return round(adjusted_flh, 1), round(base_lcoe, 4)
+
+    # PVGIS mesure uniquement le solaire pur (~1800-2100 h) ; on l'utilise comme facteur
+    # d'ajustement relatif autour de 1900 h sans écraser la composante éolienne hybride.
+    pvgis_flh = metrics.get("solar_flh_hours")
+    if isinstance(pvgis_flh, (int, float)) and pvgis_flh > 0:
+        solar_ratio = min(1.12, max(0.90, float(pvgis_flh) / 1900.0))
+        blended_flh = round(adjusted_flh * solar_ratio, 1)
+        scale = base_flh / blended_flh if blended_flh > 0 else 1.0
+        return blended_flh, round(base_lcoe * scale, 4)
+
+    return round(adjusted_flh, 1), round(base_lcoe, 4)
+
+
 def resolve_location(location: str) -> Optional[dict]:
     """Résout une région ou une ville vers son profil énergétique complet."""
     target = normalize_text(location)
     for city_name, cfg in CITY_PROFILES.items():
         if normalize_text(city_name) == target:
+            flh, lcoe = apply_pvgis_override(
+                cfg["region"], city_name, float(cfg["flh_res"]), float(cfg["lcoe"])
+            )
             return {
                 "display_name": city_name,
                 "region": cfg["region"],
                 "city": city_name,
-                "lcoe": cfg["lcoe"],
-                "flh_res": cfg["flh_res"],
+                "lcoe": lcoe,
+                "flh_res": flh,
                 "desal_share": cfg["desal_share"],
                 "engine_key": cfg.get("engine_key"),
             }
     for reg_name, cfg in REGION_PROFILES.items():
         if normalize_text(reg_name) == target:
+            flh, lcoe = apply_pvgis_override(
+                reg_name, None, float(cfg["flh_res"]), float(cfg["lcoe"])
+            )
             return {
                 "display_name": reg_name,
                 "region": reg_name,
                 "city": None,
-                "lcoe": cfg["lcoe"],
-                "flh_res": cfg["flh_res"],
+                "lcoe": lcoe,
+                "flh_res": flh,
                 "desal_share": cfg["desal_share"],
                 "engine_key": STUDIO_TO_ENGINE_REGION.get(reg_name),
             }
     return None
-
-def apply_pvgis_override(region: str, city: str | None, base_flh: float, base_lcoe: float) -> tuple[float, float]:
-    query = f"{city or ''} {region}".strip()
-    metrics = get_pvgis_site_metrics(query)
-    if not metrics or metrics.get("hours_analyzed", 0) < 8760:
-        return base_flh, base_lcoe
-    pvgis_flh = metrics.get("solar_flh_hours")
-    if isinstance(pvgis_flh, (int, float)) and pvgis_flh > 0:
-        # Ajustement progressif entre le profil régional et la mesure PVGIS
-        blended_flh = round(0.5 * base_flh + 0.5 * float(pvgis_flh), 1)
-        scale = base_flh / blended_flh if blended_flh > 0 else 1.0
-        return blended_flh, round(base_lcoe * scale, 4)
-    return base_flh, base_lcoe
